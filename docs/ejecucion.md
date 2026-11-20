@@ -1017,7 +1017,11 @@ Fase 0 (Bugs de seguridad existentes)
   - `Comprobante.save()` y `Comprobante.delete()` blindados para rechazar modificaciones fiscales y borrado.
   - Migración `0009_update_immutability_triggers.py` reemplaza la función del trigger para discriminar columnas: no bloquea transiciones legítimas de estado ni actualización de metadatos, pero impide a nivel PostgreSQL cualquier cambio en columnas fiscales y bloquea `DELETE`.
   - Tests añadidos en `apps/comprobantes/tests.py` validando inmutabilidad por modelo y respuestas 409 por API.
-- [ ] CF.0.3 `recover-password` con token de un solo uso y respuesta uniforme
+- [x] CF.0.3 `recover-password` con token de un solo uso y respuesta uniforme
+  - Eliminada la mutación de contraseña no entregada en `RecoverPasswordView`.
+  - Implementada la generación de token de reseteo de un solo uso con `default_token_generator` y uid codificado en base64.
+  - Respuesta HTTP uniforme que no revela la existencia del correo para prevenir ataques de enumeración.
+  - Tests en `apps/users/tests.py` validando la no mutación de la contraseña, respuesta uniforme y validación de entrada.
 - [ ] CF.0.4 `AuditLog` firma antes del INSERT (trigger append-only)
 
 ### CF.1 — Máquina de estados fiscal

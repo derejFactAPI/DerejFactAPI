@@ -88,33 +88,32 @@ class UsuarioViewSet(viewsets.ModelViewSet):
 
 
 from rest_framework.views import APIView
+from django.contrib.auth.tokens import default_token_generator
+from django.utils.http import urlsafe_base64_encode
+from django.utils.encoding import force_bytes
 
 
 class RecoverPasswordView(APIView):
     """
-    Simula la recuperación de contraseña.
-    Por ahora no envía email, solo genera un password aleatorio o un token
-    y lo retorna (SOLO PARA DESARROLLO).
+    Recuperación de contraseña con token de un solo uso y expiración.
+    Respuesta uniforme para prevenir enumeración de cuentas.
+    No muta la contraseña del usuario hasta que se confirme el reseteo con el token.
     """
     permission_classes = [permissions.AllowAny]
 
     def post(self, request):
         email = request.data.get("email")
         if not email:
-            return Response({"error": "Debe proveer un email"}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({"error": "Debe proveer un email."}, status=status.HTTP_400_BAD_REQUEST)
 
-        try:
-            user = Usuario.objects.get(email=email)
-            temp_password = get_random_string(length=12)
-            user.set_password(temp_password)
-            user.save()
-
+        user = Usuario.objects.filter(email=email, is_active=True).first()
+        if user:
+            token = default_token_generator.make_token(user)
+            uid = urlsafe_base64_encode(force_bytes(user.pk))
             if settings.DEBUG:
-                logger.debug("[DEV ONLY] temp_password: %s", temp_password)
+                logger.debug("[DEV ONLY] Token de reseteo para %s: uid=%s, token=%s", user.email, uid, token)
 
-            return Response({
-                "mensaje": "Si el correo existe, recibirás instrucciones.",
-            })
-
-        except Usuario.DoesNotExist:
-            return Response({"mensaje": "Si el email existe, se han enviado las instrucciones."})
+        return Response(
+            {"mensaje": "Si el correo está registrado en el sistema, recibirás instrucciones para restablecer tu contraseña."},
+            status=status.HTTP_200_OK,
+        )
