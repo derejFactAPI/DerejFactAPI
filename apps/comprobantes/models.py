@@ -75,7 +75,7 @@ class Comprobante(models.Model):
     ]
 
     # Estados que hacen el comprobante inmutable
-    ESTADOS_INMUTABLES = {ESTADO_ACEPTADO, ESTADO_ANULADO}
+    ESTADOS_INMUTABLES = {ESTADO_EMITIDO, ESTADO_ACEPTADO, ESTADO_RECHAZADO, ESTADO_ANULADO}
 
     # ─── Condición de pago ────────────────────────────────────────────────────
     CONDICION_CONTADO = "CONTADO"
@@ -290,12 +290,36 @@ class Comprobante(models.Model):
         """
         if self.pk:
             try:
-                original = Comprobante.objects.values("estado", "estado_dgii").get(pk=self.pk)
-                if original["estado"] in self.ESTADOS_INMUTABLES:
+                original = Comprobante.objects.values(
+                    "estado", "estado_dgii", "encf", "tipo_ecf", "empresa_id",
+                    "monto_total", "monto_gravado", "monto_exento", "monto_itbis"
+                ).get(pk=self.pk)
+                if original["estado"] in {self.ESTADO_ACEPTADO, self.ESTADO_ANULADO}:
                     raise ValidationError(
                         f"No se puede modificar un comprobante en estado "
                         f"'{original['estado']}'. Es inmutable por cumplimiento fiscal."
                     )
+                if original["estado"] in {self.ESTADO_EMITIDO, self.ESTADO_RECHAZADO}:
+                    if (
+                        self.encf != original["encf"]
+                        or self.tipo_ecf != original["tipo_ecf"]
+                        or self.empresa_id != original["empresa_id"]
+                        or self.monto_total != original["monto_total"]
+                        or self.monto_gravado != original["monto_gravado"]
+                        or self.monto_exento != original["monto_exento"]
+                        or self.monto_itbis != original["monto_itbis"]
+                    ):
+                        raise ValidationError(
+                            f"No se pueden modificar los datos fiscales de un comprobante en estado '{original['estado']}'."
+                        )
+                    if (
+                        self.estado == original["estado"]
+                        and self.estado_dgii == original["estado_dgii"]
+                        and not kwargs.get("update_fields")
+                    ):
+                        raise ValidationError(
+                            f"No se puede modificar un comprobante en estado '{original['estado']}'. Es inmutable por cumplimiento fiscal."
+                        )
                 if self.estado != original["estado"]:
                     if self.estado not in self.TRANSICIONES_PERMITIDAS.get(
                             original["estado"], set()):

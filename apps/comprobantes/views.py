@@ -71,14 +71,47 @@ class ComprobanteViewSet(viewsets.ModelViewSet):
     def _check_idempotency(self, key):
         return Comprobante.objects.filter(idempotency_key=key).first()
 
+    def update(self, request, *args, **kwargs):
+        comprobante = self.get_object()
+        if comprobante.estado in ("EMITIDO", "ACEPTADO", "RECHAZADO"):
+            return Response(
+                {"detail": f"Un comprobante en estado {comprobante.estado} no puede ser modificado."},
+                status=status.HTTP_409_CONFLICT,
+            )
+        if comprobante.estado != "BORRADOR":
+            return Response(
+                {"detail": "Solo se puede modificar un comprobante en estado BORRADOR."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return super().update(request, *args, **kwargs)
+
     def partial_update(self, request, *args, **kwargs):
         comprobante = self.get_object()
+        if comprobante.estado in ("EMITIDO", "ACEPTADO", "RECHAZADO"):
+            return Response(
+                {"detail": f"Un comprobante en estado {comprobante.estado} no puede ser modificado."},
+                status=status.HTTP_409_CONFLICT,
+            )
         if comprobante.estado != "BORRADOR":
             return Response(
                 {"detail": "Solo se puede modificar un comprobante en estado BORRADOR."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
         return super().partial_update(request, *args, **kwargs)
+
+    def destroy(self, request, *args, **kwargs):
+        comprobante = self.get_object()
+        if comprobante.estado in ("EMITIDO", "ACEPTADO", "RECHAZADO"):
+            return Response(
+                {"detail": f"Un comprobante en estado {comprobante.estado} no puede ser eliminado."},
+                status=status.HTTP_409_CONFLICT,
+            )
+        if comprobante.estado != "BORRADOR":
+            return Response(
+                {"detail": "Solo se puede eliminar un comprobante en estado BORRADOR."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return super().destroy(request, *args, **kwargs)
 
     @action(detail=True, methods=["post"], url_path="consultar-dgii")
     def consultar_dgii(self, request, pk=None):

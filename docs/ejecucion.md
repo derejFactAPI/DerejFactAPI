@@ -1011,7 +1011,12 @@ Fase 0 (Bugs de seguridad existentes)
   - Política de denegación por defecto (fail-closed, 403 vía `PermissionDenied`).
   - Scopes válidos ampliados en `ApiKey.SCOPES_VALIDOS`.
   - Pruebas añadidas y pasando en `apps/api_keys/tests.py`.
-- [ ] CF.0.2 Inmutabilidad: guardas de API (409) + trigger por columnas fiscales
+- [x] CF.0.2 Inmutabilidad: guardas de API (409) + trigger por columnas fiscales
+  - `ComprobanteViewSet` bloquea PUT, PATCH y DELETE respondiendo 409 Conflict para comprobantes en estado `EMITIDO`, `ACEPTADO` o `RECHAZADO`.
+  - `ESTADOS_INMUTABLES` ampliado a `{EMITIDO, ACEPTADO, RECHAZADO, ANULADO}`.
+  - `Comprobante.save()` y `Comprobante.delete()` blindados para rechazar modificaciones fiscales y borrado.
+  - Migración `0009_update_immutability_triggers.py` reemplaza la función del trigger para discriminar columnas: no bloquea transiciones legítimas de estado ni actualización de metadatos, pero impide a nivel PostgreSQL cualquier cambio en columnas fiscales y bloquea `DELETE`.
+  - Tests añadidos en `apps/comprobantes/tests.py` validando inmutabilidad por modelo y respuestas 409 por API.
 - [ ] CF.0.3 `recover-password` con token de un solo uso y respuesta uniforme
 - [ ] CF.0.4 `AuditLog` firma antes del INSERT (trigger append-only)
 

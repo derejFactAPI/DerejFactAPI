@@ -161,3 +161,105 @@ class TestEstadoDGIIMachineSave(TestCase):
             c.estado_dgii = destino
             with self.assertRaises(ValidationError):
                 c.save()
+
+
+class TestInmutabilidadComprobantes(TestCase):
+    """Pruebas de inmutabilidad real tanto a nivel de modelo como de API (409 Conflict)."""
+
+    def setUp(self):
+        from empresas.models import Empresa
+        from api_keys.models import ApiKey
+        from users.models import Usuario
+        from rest_framework.test import APIClient
+
+        self.superadmin = Usuario.objects.create_superuser(
+            email="admin_inmutabilidad@test.com",
+            password="AdminPassword123",
+            nombre="Admin",
+            apellido="Test",
+        )
+        self.empresa = Empresa.objects.create(
+            rnc="131793916",
+            razon_social="Empresa Inmutable SRL",
+            ambiente="testecf",
+            correo="inmutable@test.com",
+        )
+        self.api_key, self.token = ApiKey.crear(
+            empresa=self.empresa,
+            nombre="POS Key",
+            creado_por=self.superadmin,
+            scopes=[
+                "comprobantes:crear",
+                "comprobantes:consultar",
+                "comprobantes:modificar",
+                "comprobantes:eliminar",
+            ],
+            allowed_ips=[],
+        )
+        self.client = APIClient()
+        self.client.credentials(HTTP_AUTHORIZATION=f"Api-Key {self.token}")
+
+    def _crear_comprobante(self, estado, estado_dgii="ENVIADO"):
+        return Comprobante.objects.create(
+            empresa=self.empresa,
+            tipo_ecf=32,
+            rnc_emisor=self.empresa.rnc,
+            monto_total=1000,
+            monto_gravado=0,
+            monto_exento=1000,
+            monto_itbis=0,
+            estado=estado,
+            estado_dgii=estado_dgii,
+        )
+
+    def test_modelo_inmutabilidad_emitido_bloquea_cambio_datos_fiscales(self):
+        c = self._crear_comprobante(Comprobante.ESTADO_EMITIDO)
+        c.monto_total = 2500
+        with self.assertRaises(ValidationError):
+            c.save()
+
+    def test_modelo_inmutabilidad_rechazado_bloquea_cambio_datos_fiscales(self):
+        c = self._crear_comprobante(Comprobante.ESTADO_RECHAZADO, estado_dgii=Comprobante.ESTADO_DGII_RECHAZADO)
+        c.monto_total = 2500
+        with self.assertRaises(ValidationError):
+            c.save()
+
+    def test_modelo_inmutabilidad_permite_transicion_legitima_estado(self):
+        c = self._crear_comprobante(Comprobante.ESTADO_EMITIDO, estado_dgii=Comprobante.ESTADO_DGII_ENVIADO)
+        c.estado = Comprobante.ESTADO_CONTINGENCIA
+        c.save()
+        c.refresh_from_db()
+        self.assertEqual(c.estado, Comprobante.ESTADO_CONTINGENCIA)
+
+    def test_modelo_inmutabilidad_bloquea_delete(self):
+        for estado in [Comprobante.ESTADO_EMITIDO, Comprobante.ESTADO_ACEPTADO, Comprobante.ESTADO_RECHAZADO]:
+            c = self._crear_comprobante(estado)
+            with self.assertRaises(ValidationError):
+                c.delete()
+
+    def test_api_put_patch_delete_responden_409_en_estados_inmutables(self):
+        for estado in [Comprobante.ESTADO_EMITIDO, Comprobante.ESTADO_ACEPTADO, Comprobante.ESTADO_RECHAZADO]:
+            c = self._crear_comprobante(estado)
+            url = f"/api/v1/comprobantes/{c.id}/"
+
+            put_resp = self.client.put(url, {"monto_total": 500}, format="json")
+            self.assertEqual(
+                put_resp.status_code,
+                409,
+                f"PUT en estado {estado} esperaba 409, obtuvo {put_resp.status_code}",
+            )
+
+            patch_resp = self.client.patch(url, {"monto_total": 500}, format="json")
+            self.assertEqual(
+                patch_resp.status_code,
+                409,
+                f"PATCH en estado {estado} esperaba 409, obtuvo {patch_resp.status_code}",
+            )
+
+            del_resp = self.client.delete(url)
+            self.assertEqual(
+                del_resp.status_code,
+                409,
+                f"DELETE en estado {estado} esperaba 409, obtuvo {del_resp.status_code}",
+            )
+
