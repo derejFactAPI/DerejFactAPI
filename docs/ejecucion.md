@@ -1022,7 +1022,10 @@ Fase 0 (Bugs de seguridad existentes)
   - Implementada la generación de token de reseteo de un solo uso con `default_token_generator` y uid codificado en base64.
   - Respuesta HTTP uniforme que no revela la existencia del correo para prevenir ataques de enumeración.
   - Tests en `apps/users/tests.py` validando la no mutación de la contraseña, respuesta uniforme y validación de entrada.
-- [ ] CF.0.4 `AuditLog` firma antes del INSERT (trigger append-only)
+- [x] CF.0.4 `AuditLog` firma antes del INSERT (trigger append-only)
+  - Modificado `AuditLog.save()` para calcular la firma HMAC-SHA256 antes del `INSERT`, eliminando el `.update()` posterior que violaba el trigger `trg_audit_immutable` en PostgreSQL.
+  - Ajustado `creado_at` con `default=timezone.now, editable=False` para preservar el timestamp exacto usado en la firma.
+  - Implementadas pruebas en `apps/audit/tests.py` verificando integridad de firma, inmutabilidad y bloqueo de borrado.
 
 ### CF.1 — Máquina de estados fiscal
 - [ ] CF.1.1 `aplicar_resultado_dgii()` atómica e idempotente; enums nuevos; migración de datos
