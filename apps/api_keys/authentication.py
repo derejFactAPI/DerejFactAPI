@@ -1,14 +1,22 @@
 import re
 
 from rest_framework.authentication import BaseAuthentication
-from rest_framework.exceptions import AuthenticationFailed
+from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
 from .models import ApiKey
 
 SCOPE_PATTERNS = [
-    (re.compile(r"^POST /api/v1/comprobantes/$"),            "comprobantes:crear"),
-    (re.compile(r"^GET  /api/v1/comprobantes/"),             "comprobantes:consultar"),
-    (re.compile(r"^GET  /api/v1/secuenciales/"),             "secuenciales:consultar"),
-    (re.compile(r"^POST /api/v1/secuencias/$"),              "empresa:onboarding"),
+    # Comprobantes CRUD y acciones
+    (re.compile(r"^POST /api/v1/comprobantes/$"), "comprobantes:crear"),
+    (re.compile(r"^GET /api/v1/comprobantes/(?:[^/]+/)?$"), "comprobantes:consultar"),
+    (re.compile(r"^(?:PUT|PATCH) /api/v1/comprobantes/[^/]+/$"), "comprobantes:modificar"),
+    (re.compile(r"^DELETE /api/v1/comprobantes/[^/]+/$"), "comprobantes:eliminar"),
+    (re.compile(r"^POST /api/v1/comprobantes/[^/]+/emitir/$"), "comprobantes:emitir"),
+    (re.compile(r"^POST /api/v1/comprobantes/[^/]+/reintentar/$"), "comprobantes:reintentar"),
+    (re.compile(r"^POST /api/v1/comprobantes/[^/]+/consultar-dgii/$"), "comprobantes:consultar-dgii"),
+
+    # Secuencias / secuenciales
+    (re.compile(r"^GET /api/v1/secuenciales/"), "secuenciales:consultar"),
+    (re.compile(r"^POST /api/v1/secuencias/$"), "empresa:onboarding"),
 ]
 
 
@@ -46,10 +54,16 @@ class ApiKeyAuthentication(BaseAuthentication):
 
     def _validar_scope(self, api_key, request):
         ruta = f"{request.method} {request.path}"
-        for pattern, scope_requerido in SCOPE_PATTERNS:
+        scope_requerido = None
+        for pattern, scope in SCOPE_PATTERNS:
             if pattern.match(ruta):
-                if not api_key.tiene_scope(scope_requerido):
-                    raise AuthenticationFailed(
-                        f"Scope '{scope_requerido}' requerido para este endpoint."
-                    )
+                scope_requerido = scope
                 break
+
+        if scope_requerido is None:
+            raise PermissionDenied("Endpoint no autorizado o sin scope asignado.")
+
+        if not api_key.tiene_scope(scope_requerido):
+            raise PermissionDenied(
+                f"Scope '{scope_requerido}' requerido para este endpoint."
+            )

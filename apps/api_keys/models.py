@@ -29,7 +29,12 @@ class ApiKey(models.Model):
     SCOPES_VALIDOS = [
         "comprobantes:crear",
         "comprobantes:consultar",
+        "comprobantes:modificar",
+        "comprobantes:eliminar",
         "comprobantes:anular",
+        "comprobantes:emitir",
+        "comprobantes:reintentar",
+        "comprobantes:consultar-dgii",
         "secuenciales:consultar",
         "empresa:onboarding",
     ]

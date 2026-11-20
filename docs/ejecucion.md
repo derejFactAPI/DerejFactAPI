@@ -1005,7 +1005,12 @@ Fase 0 (Bugs de seguridad existentes)
 - [ ] Suite completa en verde como línea base
 
 ### CF.0 — Seguridad
-- [ ] CF.0.1 Scopes fail-closed con mapa `(método, ruta) → scope`
+- [x] CF.0.1 Scopes fail-closed con mapa `(método, ruta) → scope`
+  - Corregido regex en `SCOPE_PATTERNS` (eliminado doble espacio en `GET`).
+  - Mapeadas todas las acciones: `POST /comprobantes/` (`comprobantes:crear`), `GET /comprobantes/` y `/{id}/` (`comprobantes:consultar`), `PUT`/`PATCH` (`comprobantes:modificar`), `DELETE` (`comprobantes:eliminar`), `emitir/` (`comprobantes:emitir`), `reintentar/` (`comprobantes:reintentar`), `consultar-dgii/` (`comprobantes:consultar-dgii`), `GET /secuenciales/` (`secuenciales:consultar`), `POST /secuencias/` (`empresa:onboarding`).
+  - Política de denegación por defecto (fail-closed, 403 vía `PermissionDenied`).
+  - Scopes válidos ampliados en `ApiKey.SCOPES_VALIDOS`.
+  - Pruebas añadidas y pasando en `apps/api_keys/tests.py`.
 - [ ] CF.0.2 Inmutabilidad: guardas de API (409) + trigger por columnas fiscales
 - [ ] CF.0.3 `recover-password` con token de un solo uso y respuesta uniforme
 - [ ] CF.0.4 `AuditLog` firma antes del INSERT (trigger append-only)

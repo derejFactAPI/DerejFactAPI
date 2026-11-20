@@ -19,7 +19,7 @@
 | Tests de Firmado XML | 5 | 5 |
 | Documentación — Estudio Técnico | 1 | 1 |
 | **Total** | **49** | **50** |
-| Corrección Fiscal — CF.0 (Seguridad) | 0 | 4 |
+| Corrección Fiscal — CF.0 (Seguridad) | 1 | 4 |
 | Corrección Fiscal — CF.1 (Estados) | 0 | 4 |
 | Corrección Fiscal — CF.2 (Firma/XML) | 0 | 4 |
 | Corrección Fiscal — CF.3 (Operación) | 0 | 4 |
@@ -141,3 +141,4 @@ Estas discrepancias quedan documentadas en `docs/studio.md` (§13 y §14) como d
 | 2026-06-07 | Tests XML | TXML.1–4 | Tests de firmado XML con .p12 autofirmado: fixtures pytest, 10 tests pasan (2 DB-dependientes), fix `xmlsec.KeyFormat.PKCS12` → `PKCS12_PEM` (compatibilidad 1.3.15 ↔ 1.3.17) |
 | 2026-06-07 | Tests XML | TXML.5 | Alineación de `build_ecf_xml()` al XSD oficial DGII: `Id="ECF"`, namespace `http://dgii.gov.do/ecf`, nombres de nodos corregidos, `sign_xml()` con `add_ids()` + `URI="#ECF"`, 13/13 tests no-DB pasan. |
 | 2026-11-19 | Documentación | DOC.1 | Creación de `docs/studio.md`: estudio técnico completo (arquitectura, endpoints con ejemplos, app DGII en profundidad, estados, Celery, tests/CI, hallazgos). Se registran 5 discrepancias entre docs y código |
+| 2026-11-19 | Corrección Fiscal | CF.0.1 | Scopes fail-closed con mapa (método, ruta) -> scope en ApiKeyAuthentication. Tests pasando |
