@@ -115,6 +115,12 @@ class ClienteAPITest(APITestCase):
             empresa=self.empresa,
             nombre="Test Key",
             creado_por=self.usuario,
+            scopes=[
+                "comprobantes:crear",
+                "comprobantes:consultar",
+                "comprobantes:modificar",
+                "comprobantes:eliminar",
+            ],
         )
         self.client.credentials(HTTP_AUTHORIZATION=f"Api-Key {self.token}")
 

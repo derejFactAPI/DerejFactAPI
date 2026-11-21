@@ -14,6 +14,11 @@ SCOPE_PATTERNS = [
     (re.compile(r"^POST /api/v1/comprobantes/[^/]+/reintentar/$"), "comprobantes:reintentar"),
     (re.compile(r"^POST /api/v1/comprobantes/[^/]+/consultar-dgii/$"), "comprobantes:consultar-dgii"),
 
+    # Clientes — reutilizan los scopes del flujo POS de comprobantes (D-02)
+    (re.compile(r"^POST /api/v1/clientes/$"), "comprobantes:crear"),
+    (re.compile(r"^GET /api/v1/clientes/(?:[^/]+/)?$"), "comprobantes:consultar"),
+    (re.compile(r"^(?:PUT|PATCH) /api/v1/clientes/[^/]+/$"), "comprobantes:modificar"),
+    (re.compile(r"^DELETE /api/v1/clientes/[^/]+/$"), "comprobantes:eliminar"),
     # Secuencias / secuenciales
     (re.compile(r"^GET /api/v1/secuenciales/"), "secuenciales:consultar"),
     (re.compile(r"^POST /api/v1/secuencias/$"), "empresa:onboarding"),
