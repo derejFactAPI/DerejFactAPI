@@ -77,7 +77,7 @@ class AuditLog(models.Model):
         blank=True,
         related_name="audit_logs",
     )
-    api_key_prefix = models.CharField(max_length=8, blank=True)
+    api_key_prefix = models.CharField(max_length=11, blank=True)
 
     # Qué hizo
     accion = models.CharField(max_length=20, choices=ACCIONES)
