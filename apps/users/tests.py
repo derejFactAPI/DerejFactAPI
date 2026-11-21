@@ -1,3 +1,7 @@
+from django.contrib.auth.tokens import default_token_generator
+from django.core import mail
+from django.utils.encoding import force_bytes
+from django.utils.http import urlsafe_base64_encode
 from rest_framework import status
 from rest_framework.test import APITestCase
 from users.models import Usuario
@@ -81,6 +85,88 @@ class RecoverPasswordTests(APITestCase):
         self.user.refresh_from_db()
         self.assertTrue(self.user.check_password(self.password_original))
 
+    def test_recover_password_envia_correo_solo_si_el_usuario_existe(self):
+        self.client.post(self.url, {"email": self.user.email}, format="json")
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertIn(self.user.email, mail.outbox[0].to)
+        self.assertIn("reset-password", mail.outbox[0].body)
+
+        mail.outbox.clear()
+        self.client.post(self.url, {"email": "no_existe@ejemplo.com"}, format="json")
+        self.assertEqual(len(mail.outbox), 0)
+
     def test_recover_password_missing_email_returns_400(self):
         resp = self.client.post(self.url, {}, format="json")
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+
+
+class ResetPasswordTests(APITestCase):
+    def setUp(self):
+        self.password_original = "MiPasswordSecreto123"
+        self.password_nueva = "NuevaClaveSegura-2026"
+        self.user = Usuario.objects.create_user(
+            email="reset@ejemplo.com",
+            password=self.password_original,
+            nombre="Ana",
+            apellido="Diaz",
+        )
+        self.url = "/api/v1/auth/reset-password/"
+        self.uid = urlsafe_base64_encode(force_bytes(self.user.pk))
+        self.token = default_token_generator.make_token(self.user)
+
+    def _payload(self, **overrides):
+        data = {
+            "uid": self.uid,
+            "token": self.token,
+            "new_password": self.password_nueva,
+        }
+        data.update(overrides)
+        return data
+
+    def test_reset_con_token_valido_cambia_password(self):
+        resp = self.client.post(self.url, self._payload(), format="json")
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password(self.password_nueva))
+        self.assertFalse(self.user.check_password(self.password_original))
+
+    def test_token_no_es_reutilizable(self):
+        primero = self.client.post(self.url, self._payload(), format="json")
+        self.assertEqual(primero.status_code, status.HTTP_200_OK)
+
+        segundo = self.client.post(
+            self.url,
+            self._payload(new_password="OtraClaveDistinta-2026"),
+            format="json",
+        )
+        self.assertEqual(segundo.status_code, status.HTTP_400_BAD_REQUEST)
+
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password(self.password_nueva))
+
+    def test_token_invalido_returns_400(self):
+        resp = self.client.post(
+            self.url, self._payload(token="token-invalido"), format="json"
+        )
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password(self.password_original))
+
+    def test_uid_invalido_returns_400(self):
+        resp = self.client.post(
+            self.url, self._payload(uid="no-es-base64-valido!!"), format="json"
+        )
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_password_debil_returns_400(self):
+        resp = self.client.post(
+            self.url, self._payload(new_password="12345678"), format="json"
+        )
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password(self.password_original))
+
+    def test_payload_incompleto_returns_400(self):
+        resp = self.client.post(self.url, {"uid": self.uid}, format="json")
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
