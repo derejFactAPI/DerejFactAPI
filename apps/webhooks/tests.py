@@ -66,7 +66,7 @@ class WebhookModelTest(TestCase):
             empresa=self.empresa,
             nombre="Eventos Válidos",
             url="https://ejemplo.com/webhook",
-            eventos=Webhook.EVENTOS_DISPONIBLES[0:2],
+            eventos=[e[0] for e in Webhook.EVENTOS_DISPONIBLES[0:2]],
         )
         try:
             wh.clean()

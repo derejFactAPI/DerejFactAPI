@@ -15,7 +15,9 @@ BACKOFF_BASE = [60, 300, 900, 3600, 14400]
 
 
 def backoff_con_jitter(intento):
-    base = BACKOFF_BASE[intento]
+    # Un intento fuera de rango no debe romper el reintento: se usa el último tramo.
+    indice = max(0, min(intento, len(BACKOFF_BASE) - 1))
+    base = BACKOFF_BASE[indice]
     jitter = random.uniform(0, base * 0.1)
     return int(base + jitter)
 
