@@ -73,7 +73,7 @@ class ComprobanteViewSet(viewsets.ModelViewSet):
 
     def update(self, request, *args, **kwargs):
         comprobante = self.get_object()
-        if comprobante.estado in ("EMITIDO", "ACEPTADO", "RECHAZADO"):
+        if comprobante.estado in Comprobante.ESTADOS_INMUTABLES:
             return Response(
                 {"detail": f"Un comprobante en estado {comprobante.estado} no puede ser modificado."},
                 status=status.HTTP_409_CONFLICT,
@@ -87,7 +87,7 @@ class ComprobanteViewSet(viewsets.ModelViewSet):
 
     def partial_update(self, request, *args, **kwargs):
         comprobante = self.get_object()
-        if comprobante.estado in ("EMITIDO", "ACEPTADO", "RECHAZADO"):
+        if comprobante.estado in Comprobante.ESTADOS_INMUTABLES:
             return Response(
                 {"detail": f"Un comprobante en estado {comprobante.estado} no puede ser modificado."},
                 status=status.HTTP_409_CONFLICT,
@@ -101,7 +101,7 @@ class ComprobanteViewSet(viewsets.ModelViewSet):
 
     def destroy(self, request, *args, **kwargs):
         comprobante = self.get_object()
-        if comprobante.estado in ("EMITIDO", "ACEPTADO", "RECHAZADO"):
+        if comprobante.estado in Comprobante.ESTADOS_INMUTABLES:
             return Response(
                 {"detail": f"Un comprobante en estado {comprobante.estado} no puede ser eliminado."},
                 status=status.HTTP_409_CONFLICT,
