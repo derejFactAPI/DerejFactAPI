@@ -117,3 +117,39 @@ def comprobante_e31(empresa):
         monto_item=Decimal("1000.00"),
     )
     return comprobante
+
+
+@pytest.fixture
+def comprobante_e32(empresa):
+    """Comprobante E32 con datos ficticios; monto total por debajo del umbral RFCE."""
+    from datetime import datetime, timezone as dt_timezone
+    from decimal import Decimal
+
+    from comprobantes.models import Comprobante, ComprobanteDetalle
+
+    empresa.direccion = "AV. DEMO 1"
+    empresa.save(update_fields=["direccion"])
+
+    comprobante = Comprobante.objects.create(
+        empresa=empresa,
+        tipo_ecf=32,
+        encf="E320000000001",
+        rnc_comprador="101000002",
+        razon_social_comprador="CLIENTE DEMO SRL",
+        fecha_emision=datetime(2026, 12, 8, 14, 35, tzinfo=dt_timezone.utc),
+        monto_gravado=Decimal("1000.00"),
+        monto_itbis=Decimal("180.00"),
+        monto_total=Decimal("1180.00"),
+    )
+    ComprobanteDetalle.objects.create(
+        comprobante=comprobante,
+        numero_linea=1,
+        indicador_facturacion=1,
+        nombre_item="PRODUCTO DEMO",
+        indicador_bien_servicio=1,
+        cantidad=Decimal("1.00"),
+        unidad_medida=1,
+        precio_unitario_item=Decimal("1000.00"),
+        monto_item=Decimal("1000.00"),
+    )
+    return comprobante

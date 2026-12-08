@@ -8,6 +8,7 @@ from lxml import etree
 
 from comprobantes.models import Comprobante
 from dgii import services
+from dgii.services import EnvioE32NoPermitidoError
 from dgii.utils.xml_builder import EcfBuilderError, build_ecf_xml
 from dgii.utils.xsd_validator import XsdValidationError, validar_ecf_estructura
 from sequences.models import Secuencial
@@ -155,6 +156,93 @@ class TestBuilderE31:
 
         with pytest.raises(EcfBuilderError, match="33"):
             _xml(comprobante)
+
+
+@pytest.mark.django_db
+class TestBuilderE32:
+    def test_valida_estructura_contra_el_xsd(self, comprobante_e32):
+        validar_ecf_estructura(_xml(comprobante_e32), 32)
+
+    def test_no_emite_fecha_vencimiento_secuencia(self, comprobante_e32):
+        xml = _xml(comprobante_e32)
+
+        assert b"FechaVencimientoSecuencia" not in xml
+        assert _raiz(xml).find("Encabezado/IdDoc/FechaVencimientoSecuencia") is None
+
+    def test_comprador_vacio_valida(self, comprobante_e32):
+        comprobante_e32.rnc_comprador = ""
+        comprobante_e32.cedula_comprador = ""
+        comprobante_e32.razon_social_comprador = ""
+        comprobante_e32.save(
+            update_fields=[
+                "rnc_comprador",
+                "cedula_comprador",
+                "razon_social_comprador",
+            ]
+        )
+
+        xml = _xml(comprobante_e32)
+        comprador = _raiz(xml).find("Encabezado/Comprador")
+
+        assert comprador is not None
+        assert len(comprador) == 0, "Comprador vacío debe emitirse como <Comprador/>"
+        validar_ecf_estructura(xml, 32)
+
+    def test_comprador_con_datos(self, comprobante_e32):
+        xml = _xml(comprobante_e32)
+
+        assert _texto(xml, "Encabezado/Comprador/RNCComprador") == "101000002"
+        assert (
+            _texto(xml, "Encabezado/Comprador/RazonSocialComprador")
+            == "CLIENTE DEMO SRL"
+        )
+
+    def test_totales_con_items_gravados(self, comprobante_e32):
+        xml = _xml(comprobante_e32)
+
+        assert _texto(xml, "Encabezado/Totales/MontoGravadoTotal") == "1000.00"
+        assert _texto(xml, "Encabezado/Totales/MontoGravadoI1") == "1000.00"
+        assert _texto(xml, "Encabezado/Totales/ITBIS1") == "18"
+        assert _texto(xml, "Encabezado/Totales/TotalITBIS") == "180.00"
+        assert _texto(xml, "Encabezado/Totales/MontoExento") == "0.00"
+        assert _texto(xml, "Encabezado/Totales/MontoTotal") == "1180.00"
+
+    def test_totales_con_items_exentos(self, comprobante_e32):
+        detalle = comprobante_e32.detalles.first()
+        detalle.indicador_facturacion = 4
+        detalle.save(update_fields=["indicador_facturacion"])
+
+        xml = _xml(comprobante_e32)
+
+        assert _texto(xml, "Encabezado/Totales/MontoGravadoTotal") == "0.00"
+        assert _texto(xml, "Encabezado/Totales/MontoExento") == "1000.00"
+        assert _texto(xml, "Encabezado/Totales/TotalITBIS") == "0.00"
+        assert _texto(xml, "Encabezado/Totales/MontoTotal") == "1000.00"
+        assert _raiz(xml).find("Encabezado/Totales/ITBIS1") is None
+        validar_ecf_estructura(xml, 32)
+
+
+@pytest.mark.django_db
+class TestBloqueoE32MenorUmbral:
+    def test_ejecutar_envio_bloquea_sin_firmar_ni_llamar_dgii(self, comprobante_e32):
+        with patch("dgii.services.sign_xml") as firmar, patch(
+            "dgii.services.DgiiClient"
+        ) as cliente:
+            with pytest.raises(EnvioE32NoPermitidoError, match="250,000"):
+                services._ejecutar_envio(comprobante_e32)
+
+        firmar.assert_not_called()
+        cliente.assert_not_called()
+
+    def test_emitir_ecf_no_toca_estado_ni_llama_dgii(self, comprobante_e32):
+        with patch("dgii.services.DgiiClient") as cliente:
+            with pytest.raises(EnvioE32NoPermitidoError):
+                services.emitir_ecf(str(comprobante_e32.id))
+
+        cliente.assert_not_called()
+        comprobante_e32.refresh_from_db()
+        assert comprobante_e32.estado == Comprobante.ESTADO_BORRADOR
+        assert comprobante_e32.estado_dgii == Comprobante.ESTADO_DGII_SIN_ENVIAR
 
 
 @pytest.mark.django_db

@@ -150,22 +150,34 @@ def _construir_emisor(comprobante):
     return emisor
 
 
-def _construir_comprador(comprobante):
+def _construir_comprador(comprobante, tipo_ecf):
     comprador = etree.Element("Comprador")
-    _agregar(
-        comprador,
-        "RNCComprador",
-        _texto(
-            comprobante.rnc_comprador or comprobante.cedula_comprador,
-            "Comprador (RNCComprador)",
-            maximo=11,
-        ),
-    )
-    _agregar(
-        comprador,
-        "RazonSocialComprador",
-        _texto(comprobante.razon_social_comprador, "Comprador (RazonSocialComprador)"),
-    )
+    rnc = comprobante.rnc_comprador or comprobante.cedula_comprador
+    razon = comprobante.razon_social_comprador
+
+    if tipo_ecf == 31:
+        # E31 exige ambos hijos.
+        _agregar(
+            comprador,
+            "RNCComprador",
+            _texto(rnc, "Comprador (RNCComprador)", maximo=11),
+        )
+        _agregar(
+            comprador,
+            "RazonSocialComprador",
+            _texto(razon, "Comprador (RazonSocialComprador)"),
+        )
+        return comprador
+
+    # E32 admite <Comprador/>: todos los hijos son opcionales.
+    if rnc:
+        _agregar(comprador, "RNCComprador", str(rnc).strip())
+    if razon:
+        _agregar(comprador, "RazonSocialComprador", str(razon).strip())
+    if comprobante.direccion_comprador:
+        _agregar(
+            comprador, "DireccionComprador", str(comprobante.direccion_comprador).strip()
+        )
     return comprador
 
 
@@ -229,9 +241,9 @@ def build_ecf_xml(comprobante, detalles=None) -> bytes:
     except (TypeError, ValueError):
         raise EcfBuilderError(f"tipo_ecf inválido: {comprobante.tipo_ecf!r}")
 
-    if tipo_ecf != 31:
+    if tipo_ecf != 31 and tipo_ecf != 32:
         raise EcfBuilderError(
-            f"Tipo e-CF {tipo_ecf} no soportado por el builder todavía (E31 en esta fase)."
+            f"Tipo e-CF {tipo_ecf} no soportado por el builder todavía (E31/E32 en esta fase)."
         )
 
     if detalles is None:
@@ -248,7 +260,7 @@ def build_ecf_xml(comprobante, detalles=None) -> bytes:
     _agregar(encabezado, "Version", "1.0")
     encabezado.append(_construir_iddoc(comprobante, tipo_ecf))
     encabezado.append(_construir_emisor(comprobante))
-    encabezado.append(_construir_comprador(comprobante))
+    encabezado.append(_construir_comprador(comprobante, tipo_ecf))
     encabezado.append(_construir_totales(comprobante))
 
     root.append(_construir_detalles(detalles))

@@ -3,6 +3,7 @@
 Servicios de integracion con DGII y manejo de contingencia.
 """
 from datetime import datetime, timezone
+from decimal import Decimal
 
 from django.conf import settings
 from django.db import transaction
@@ -15,6 +16,22 @@ from dgii.utils.dgii_client import DgiiClient, DgiiClientError
 from dgii.utils.xml_builder import build_ecf_xml
 from dgii.utils.xml_signer import sign_xml
 from dgii.utils.xsd_validator import validar_ecf, validar_ecf_estructura
+
+# Los E32 por debajo de este monto se emiten como RFCE (F7), no como e-CF.
+UMBRAL_E32_RFCE = Decimal("250000.00")
+
+
+class EnvioE32NoPermitidoError(Exception):
+    """Un e-CF tipo 32 por debajo del umbral debe emitirse como RFCE (F7)."""
+
+
+def validar_reglas_de_envio(comprobante: Comprobante) -> None:
+    """Reglas de negocio que impiden enviar un comprobante a DGII."""
+    if int(comprobante.tipo_ecf) == 32 and Decimal(comprobante.monto_total) < UMBRAL_E32_RFCE:
+        raise EnvioE32NoPermitidoError(
+            "Los e-CF tipo 32 con monto total menor a RD$250,000.00 deben emitirse "
+            "como RFCE (F7). Envío bloqueado; no se firmó ni se contactó a DGII."
+        )
 
 
 def _crear_evento(comprobante, estado_anterior, estado_nuevo, mensaje=""):
@@ -94,6 +111,8 @@ def _ejecutar_envio(comprobante: Comprobante) -> tuple[dict, int]:
     No toca estados ni transacciones.
     Retorna (respuesta_dict, duracion_ms).
     """
+    validar_reglas_de_envio(comprobante)
+
     detalles = list(comprobante.detalles.all())
     xml_bytes = build_ecf_xml(comprobante, detalles)
 
@@ -143,6 +162,10 @@ def emitir_ecf(comprobante_id: str, forzar_reintento=False) -> Comprobante:
 
         if comprobante.estado_dgii == Comprobante.ESTADO_DGII_RECHAZADO and not forzar_reintento:
             return comprobante
+
+        # Se valida antes de mutar cualquier estado: un envío bloqueado no debe
+        # dejar el comprobante marcado como ENVIADO.
+        validar_reglas_de_envio(comprobante)
 
         estado_anterior = comprobante.estado
         estado_dgii_anterior = comprobante.estado_dgii

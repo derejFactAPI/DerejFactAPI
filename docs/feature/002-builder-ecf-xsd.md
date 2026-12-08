@@ -43,6 +43,11 @@ Fuera de alcance: firma (F3), autenticación (F4), recepción/consulta (F5), QR/
 10. **E34**: exige `comprobante_referencia`; `NCFModificado`, `FechaNCFModificado` y
     `CodigoModificacion` salen de la referencia. `IndicadorNotaCredito` se deriva por días
     calendario en hora RD: `≤ 30 → 0`, `> 30 → 1`.
+11. **E32 y umbral RFCE**: el builder siempre construye el e-CF completo, pero el servicio
+    de envío **bloquea** cualquier E32 con `monto_total < RD$250,000.00`
+    (`UMBRAL_E32_RFCE`), porque esos comprobantes van como RFCE (F7). El bloqueo ocurre
+    antes de firmar, antes de tocar estados y sin instanciar `DgiiClient`.
+    Excepción: `EnvioE32NoPermitidoError`.
 
 ## Módulos afectados
 
@@ -80,6 +85,11 @@ Fuera de alcance: firma (F3), autenticación (F4), recepción/consulta (F5), QR/
   lanza error claro si la cantidad no es expresable; no redondea en silencio.
 - `unidad_medida` sigue con `default=1`, que en DGII significa **BARR (Barril)**. Es deuda
   registrada en `docs/estado.md`; no se toca en F1.
+- **E32 bajo el umbral**: el envío de un E32 con total menor a RD$250,000.00 se rechaza con
+  `EnvioE32NoPermitidoError` antes de firmar y sin cambiar estados. Esos comprobantes deben
+  emitirse como RFCE (F7). No es un cambio del builder: el XML siempre se puede construir.
+- **`<Comprador/>` vacío en E32**: válido por XSD, pero **riesgo a verificar en sandbox**
+  porque DGII podría no aceptarlo. Se mantiene el supuesto hasta probarlo con TesteCF.
 
 ## Evidencia (XSD v1.0, descargados 2026-12-08)
 
@@ -103,7 +113,7 @@ Fuera de alcance: firma (F3), autenticación (F4), recepción/consulta (F5), QR/
 - [x] F1.2 `validar_ecf_estructura()` con placeholders.
 - [x] F1.3 Gate pre-firma en `_ejecutar_envio`.
 - [x] F1.4 Builder E31 + tests (commit E31).
-- [ ] F1.5 Builder E32 + tests (commit E32).
+- [x] F1.5 Builder E32 + tests (commit E32).
 - [ ] F1.6 Builder E34 + tests (commit E34).
 - [x] F1.7 Ajustar `test_xml_signing.py` al XML nuevo (usa fixture propio; test build→firma→XSD en `skip` por F3).
 - [x] F1.8 Suite completa en verde al cierre de cada commit.
@@ -125,5 +135,5 @@ Fuera de alcance: firma (F3), autenticación (F4), recepción/consulta (F5), QR/
 
 ## Estado
 
-Commit E31 completado. Suite completa: `240 passed, 1 skipped` (el skip es
-`build → firma real → validar_ecf`, bloqueado por F3). Siguiente: commit E32.
+Commits E31 y E32 completados. Suite completa: `248 passed, 1 skipped` (el skip es
+`build → firma real → validar_ecf`, bloqueado por F3). Siguiente: commit E34.
