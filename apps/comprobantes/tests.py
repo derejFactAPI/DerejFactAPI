@@ -374,6 +374,24 @@ class TestReintentarEndpoint(TestCase):
         self.assertEqual(c.estado_dgii, Comprobante.ESTADO_DGII_CONTINGENCIA)
         self.assertEqual(c.celery_task_id, "task-123")
 
+    def test_no_reintenta_desde_incierto(self):
+        c = Comprobante.objects.create(
+            empresa=self.empresa,
+            tipo_ecf=31,
+            rnc_emisor=self.empresa.rnc,
+            monto_total=1180,
+            estado=Comprobante.ESTADO_EMITIDO,
+            estado_dgii=Comprobante.ESTADO_DGII_INCIERTO,
+        )
+
+        with patch("comprobantes.views.reintentar_envio_ecf.delay") as delay:
+            resp = self.client.post(f"/api/v1/comprobantes/{c.id}/reintentar/")
+
+        self.assertEqual(resp.status_code, 400)
+        delay.assert_not_called()
+        c.refresh_from_db()
+        self.assertEqual(c.estado_dgii, Comprobante.ESTADO_DGII_INCIERTO)
+
 
 class TestInmutabilidadComprobantes(TestCase):
     """Pruebas de inmutabilidad real tanto a nivel de modelo como de API (409 Conflict)."""

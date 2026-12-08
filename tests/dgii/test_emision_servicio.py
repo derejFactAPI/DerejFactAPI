@@ -226,3 +226,53 @@ def test_emitir_aceptado_no_prepara_ni_envia(
     construir.assert_not_called()
     firmar.assert_not_called()
     cliente.assert_not_called()
+
+
+# ─── Puertas laterales de INCIERTO ────────────────────────────────────────────
+
+class TestReintentosRechazanIncierto:
+    def test_tarea_de_reenvio_no_prepara_ni_envia_desde_incierto(
+        self, comprobante_e31, certificado_digital, xml_base
+    ):
+        from dgii.tasks import reintentar_envio_ecf
+
+        comprobante_e31.estado = Comprobante.ESTADO_EMITIDO
+        comprobante_e31.estado_dgii = Comprobante.ESTADO_DGII_INCIERTO
+        comprobante_e31.save(update_fields=["estado", "estado_dgii", "actualizado_at"])
+
+        with patch("dgii.services.build_ecf_xml") as construir, patch(
+            "dgii.services.sign_xml"
+        ) as firmar, patch("dgii.services.DgiiClient") as cliente:
+            reintentar_envio_ecf.apply(args=[str(comprobante_e31.id)]).get()
+
+        construir.assert_not_called()
+        firmar.assert_not_called()
+        cliente.assert_not_called()
+
+        comprobante_e31.refresh_from_db()
+        assert comprobante_e31.estado_dgii == Comprobante.ESTADO_DGII_INCIERTO
+
+    def test_barrido_de_contingencia_no_encola_incierto(self, empresa):
+        from dgii.tasks import reintentar_contingencia
+
+        cont = Comprobante.objects.create(
+            empresa=empresa,
+            tipo_ecf=31,
+            encf="E310000000201",
+            estado=Comprobante.ESTADO_CONTINGENCIA,
+            estado_dgii=Comprobante.ESTADO_DGII_CONTINGENCIA,
+            monto_total=1180,
+        )
+        incierto = Comprobante.objects.create(
+            empresa=empresa,
+            tipo_ecf=31,
+            encf="E310000000202",
+            estado=Comprobante.ESTADO_CONTINGENCIA,
+            estado_dgii=Comprobante.ESTADO_DGII_INCIERTO,
+            monto_total=1180,
+        )
+
+        with patch("dgii.tasks.reintentar_envio_ecf.delay") as delay:
+            reintentar_contingencia()
+
+        delay.assert_called_once_with(cont.id)
