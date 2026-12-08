@@ -40,9 +40,21 @@ Fuera de alcance: firma (F3), autenticación (F4), recepción/consulta (F5), QR/
 9. **E32**: no emite `FechaVencimientoSecuencia`; `Comprador` se emite aunque esté vacío
    (`<Comprador/>` es válido por XSD). **Riesgo registrado**: puede no gustar a DGII;
    verificar en sandbox.
-10. **E34**: exige `comprobante_referencia`; `NCFModificado`, `FechaNCFModificado` y
-    `CodigoModificacion` salen de la referencia. `IndicadorNotaCredito` se deriva por días
-    calendario en hora RD: `≤ 30 → 0`, `> 30 → 1`.
+10. **E34**: exige `comprobante_referencia` de la **misma empresa** y
+    `codigo_modificacion ∈ {1..5}` (validado en el serializer). `NCFModificado` y
+    `FechaNCFModificado` salen de la referencia. `IndicadorNotaCredito` se deriva de
+    `fecha_emision` de la nota vs `fecha_emision` de la referencia, ambas en fecha RD
+    (`America/Santo_Domingo`): `≤ 30 días → 0`, `≥ 31 días → 1`. `TipoIngresos="01"` se
+    mantiene aunque en E34 sea opcional. `Comprador` se omite si no hay datos (no se emite
+    `<Comprador/>` vacío).
+    - `CodigoModificacion` reutiliza `Comprobante.codigo_modificacion` (sin migración).
+    - **Deuda cosmética**: las etiquetas de los choices del modelo (`4` “Contingencia”,
+      `5` “Referencia E32”) no coinciden literalmente con el XSD (`4` “Reemplazo NCF
+      emitido en contingencia”, `5` “Referencia Factura Consumo Electrónica”). Los valores
+      sí coinciden; cambiarlas genera migración y queda pendiente.
+    - **Limitación conocida**: el XSD admite `NCFModificado` de 11–19 caracteres (permite
+      referenciar NCF físicos), pero nuestra FK obligatoria solo permite referenciar
+      comprobantes del sistema.
 11. **E32 y umbral RFCE**: el builder siempre construye el e-CF completo, pero el servicio
     de envío **bloquea** cualquier E32 con `monto_total < RD$250,000.00`
     (`UMBRAL_E32_RFCE`), porque esos comprobantes van como RFCE (F7). El bloqueo ocurre
@@ -114,7 +126,7 @@ Fuera de alcance: firma (F3), autenticación (F4), recepción/consulta (F5), QR/
 - [x] F1.3 Gate pre-firma en `_ejecutar_envio`.
 - [x] F1.4 Builder E31 + tests (commit E31).
 - [x] F1.5 Builder E32 + tests (commit E32).
-- [ ] F1.6 Builder E34 + tests (commit E34).
+- [x] F1.6 Builder E34 + tests (commit E34).
 - [x] F1.7 Ajustar `test_xml_signing.py` al XML nuevo (usa fixture propio; test build→firma→XSD en `skip` por F3).
 - [x] F1.8 Suite completa en verde al cierre de cada commit.
 
@@ -133,7 +145,18 @@ Fuera de alcance: firma (F3), autenticación (F4), recepción/consulta (F5), QR/
   el test de "sin detalles"; el test pasa una lista vacía al builder.
 - **Auditoría**: el test de borrado de detalles queda pendiente de un feature propio.
 
+### Validaciones de negocio pendientes (no cubiertas por el XSD)
+
+| Validación | Dueño | Unidad sugerida |
+|:--|:--|:--|
+| Monto de la nota ≤ monto del comprobante referenciado | Serializer | F7 |
+| La referencia debe estar `ACEPTADO` por DGII y ser de tipo modificable (31/32/33/34) | Servicio | F5 |
+| `comprobante_referencia.fecha_emision` no puede ser futura respecto a la nota | Serializer | F7 |
+| `ncf_modificado` declarado, si viene, debe coincidir con `referencia.encf` | Serializer | F7 |
+| Referenciar NCF físicos (11–19) sin comprobante en el sistema | Modelo/servicio | F7 |
+
 ## Estado
 
-Commits E31 y E32 completados. Suite completa: `248 passed, 1 skipped` (el skip es
-`build → firma real → validar_ecf`, bloqueado por F3). Siguiente: commit E34.
+Commits E31, E32 y E34 completados. Suite completa: `261 passed, 1 skipped` (el skip es
+`build → firma real → validar_ecf`, bloqueado por F3). F1 funcional cerrada; pendiente la
+deuda de estados ENVIADO-antes-del-gate para decidir si entra como commit final de F1 o en F5.

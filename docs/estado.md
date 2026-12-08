@@ -95,16 +95,16 @@
 - [x] F2.6 Fixtures estructurales válidos E31/E32/E34
 - [x] F2.7 22 tests: esquemas, parche, hashes, válidos, inválidos y gate
 - [x] F2.8 Suite completa en verde (209 passed)
-- [ ] F1 Builder alineado al XSD
+- [x] F1 Builder alineado al XSD
   - [x] F1.0 Helper compartido de totales (`apps/comprobantes/totals.py`)
   - [x] F1.1 Migraciones + modelos (`indicador_bien_servicio`, `fecha_vencimiento_secuencia`)
   - [x] F1.2 `validar_ecf_estructura()` con placeholders pre-firma
   - [x] F1.3 Gate pre-firma en `_ejecutar_envio`
   - [x] F1.4 Builder E31 + tests (commit E31)
   - [x] F1.5 Builder E32 + tests (commit E32)
-  - [ ] F1.6 Builder E34 + tests (commit E34)
+  - [x] F1.6 Builder E34 + tests (commit E34)
   - [x] F1.7 Desacoplar `test_xml_signing.py` del builder
-  - [x] F1.8 Suite verde al cierre del commit E32 (248 passed, 1 skipped)
+  - [x] F1.8 Suite verde al cierre del commit E34 (261 passed, 1 skipped)
 - [ ] F3 Firma en perfil DGII
 - [ ] F4 Autenticación (Semilla → ValidarSemilla)
 - [ ] F5 Recepción y consulta
@@ -124,6 +124,22 @@
 >
 > **Deuda F1:** `ComprobanteDetalle.unidad_medida` tiene `default=1`, que en DGII significa
 > **BARR (Barril)**. No se cambia; el POS debe enviar el código real.
+>
+> **Deuda cosmética F1/E34:** las etiquetas de `Comprobante.codigo_modificacion`
+> (`4` “Contingencia”, `5` “Referencia E32”) no coinciden literalmente con el XSD
+> (`4` “Reemplazo NCF emitido en contingencia”, `5` “Referencia Factura Consumo
+> Electrónica”). Los valores 1–5 sí coinciden; cambiarlas genera migración, así que queda
+> pendiente.
+>
+> **Limitación E34:** el XSD acepta `NCFModificado` de 11–19 caracteres (NCF físicos), pero
+> la FK obligatoria solo permite referenciar comprobantes del sistema.
+>
+> **Validaciones de negocio pendientes (fuera del XSD):**
+> - Monto de la nota ≤ monto de la referencia — dueño **serializer**, unidad sugerida **F7**.
+> - Referencia `ACEPTADO` por DGII y de tipo modificable — dueño **servicio**, unidad **F5**.
+> - `fecha_emision` de la referencia no futura — dueño **serializer**, unidad **F7**.
+> - Coherencia `ncf_modificado` ↔ `referencia.encf` — dueño **serializer**, unidad **F7**.
+> - Referenciar NCF físicos sin comprobante en el sistema — dueño **modelo/servicio**, **F7**.
 >
 > **Tarea separada — trigger `trg_detalle_immutable`:** el trigger actual
 > (`comprobantes/0002`) es `BEFORE UPDATE OR DELETE` y retorna `NEW`; en un DELETE `NEW` es
@@ -202,3 +218,4 @@ Estas discrepancias quedan documentadas en `docs/studio.md` (§13 y §14) como d
 | 2026-12-08 | DGII e-CF | F2 | XSD oficiales vendorizados (E31/E32/E34) con originales + parche E31 documentado por SHA-256; validador lxml con caché por hilo y gate post-firma en `_ejecutar_envio`. 22 tests nuevos, suite 209 passed. Deuda F5: `emitir_ecf` marca ENVIADO antes del gate |
 | 2026-12-08 | DGII e-CF | F1 (commit E31) | Helper de totales, migraciones (`indicador_bien_servicio`, `fecha_vencimiento_secuencia`), `validar_ecf_estructura()`, gate pre-firma y builder E31 alineado al XSD. 18 tests nuevos; suite 240 passed, 1 skipped (F3). API: `indicador_bien_servicio` requerido |
 | 2026-12-08 | DGII e-CF | F1 (commit E32) | Builder E32 (sin `FechaVencimientoSecuencia`, `Comprador` opcional) + bloqueo de envío E32 bajo RD$250,000 antes de firmar/estados/DGII. 8 tests nuevos; suite 248 passed, 1 skipped. Riesgo `<Comprador/>` vacío a verificar en sandbox |
+| 2026-12-08 | DGII e-CF | F1 (commit E34) | Builder E34 con `IndicadorNotaCredito` (≤30 días = 0, ≥31 = 1, fecha RD) e `InformacionReferencia` desde la FK; serializer exige referencia de la misma empresa y `codigo_modificacion` 1–5. 13 tests nuevos; suite 261 passed, 1 skipped |

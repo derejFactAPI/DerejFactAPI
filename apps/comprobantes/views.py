@@ -39,7 +39,10 @@ class ComprobanteViewSet(viewsets.ModelViewSet):
                 serializer = ComprobanteDetalleSerializer(existente)
                 return Response(serializer.data, status=status.HTTP_409_CONFLICT)
 
-        serializer = self.get_serializer(data=request.data)
+        serializer = self.get_serializer(
+            data=request.data,
+            context={"empresa": self._get_empresa()},
+        )
         serializer.is_valid(raise_exception=True)
         empresa = self._get_empresa()
 
