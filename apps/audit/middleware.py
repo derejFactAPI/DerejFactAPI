@@ -16,8 +16,11 @@ Dos middlewares críticos:
 """
 import hashlib
 import json
+import logging
 
 from django.utils.deprecation import MiddlewareMixin
+
+logger = logging.getLogger(__name__)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -104,8 +107,22 @@ class AuditMiddleware(MiddlewareMixin):
             api_key_prefix = ""
             empresa = getattr(request, "empresa", None)
 
-            if hasattr(request, "user") and request.user.is_authenticated:
-                usuario = request.user
+            # DRF copia el usuario autenticado al HttpRequest subyacente.
+            # Con API Key ese "usuario" es una Empresa, no un Usuario: hay que
+            # separarlos o el INSERT falla y la auditoría se pierde en silencio.
+            from empresas.models import Empresa
+            from users.models import Usuario
+
+            actor = getattr(request, "user", None)
+            if actor is not None and getattr(actor, "is_authenticated", False):
+                if isinstance(actor, Usuario):
+                    usuario = actor
+                    if empresa is None:
+                        empresa = getattr(actor, "empresa", None)
+                elif isinstance(actor, Empresa):
+                    if empresa is None:
+                        empresa = actor
+
             if hasattr(request, "api_key"):
                 api_key_prefix = request.api_key.prefix
 
@@ -138,8 +155,13 @@ class AuditMiddleware(MiddlewareMixin):
                 response_status=response.status_code,
             )
         except Exception:
-            # El middleware de auditoría NUNCA debe romper el request principal
-            pass
+            # El middleware de auditoría NUNCA debe romper el request principal,
+            # pero un fallo silencioso ya ocultó auditorías perdidas: se registra.
+            logger.exception(
+                "No se pudo registrar auditoría para %s %s",
+                request.method,
+                request.path,
+            )
 
         return response
 
