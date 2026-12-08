@@ -60,16 +60,27 @@ Fuera de alcance: firma (F3), autenticación (F4), recepción/consulta (F5), QR/
     (`UMBRAL_E32_RFCE`), porque esos comprobantes van como RFCE (F7). El bloqueo ocurre
     antes de firmar, antes de tocar estados y sin instanciar `DgiiClient`.
     Excepción: `EnvioE32NoPermitidoError`.
+12. **Estados de envío (commit final F1)**: `emitir_ecf()` prepara el XML (build + gate
+    pre-firma + firma + gate XSD + guardado) **bajo `select_for_update` y antes** de marcar
+    `estado_dgii = ENVIADO`. Si la preparación falla, el comprobante conserva su estado y
+    deja `ComprobanteEvento` + `ultimo_error`. La transición a `ENVIADO` ocurre justo antes
+    del HTTP; una segunda llamada sobre `ENVIADO` o `INCIERTO` retorna sin preparar ni
+    enviar. Un timeout marca `INCIERTO` (nunca `CONTINGENCIA`); `INCIERTO` solo se resuelve
+    por consulta (F5). El endpoint de reintento ya no adelanta `ENVIADO`.
 
 ## Módulos afectados
 
 - `apps/dgii/utils/xml_builder.py`
 - `apps/dgii/utils/xsd_validator.py` (`validar_ecf_estructura`)
-- `apps/dgii/services.py` (gate pre-firma)
+- `apps/dgii/services.py` (gate pre-firma y flujo de estados)
+- `apps/dgii/models.py` (fix de `DGIILog.save()` en creación)
+- `apps/comprobantes/models.py` (transiciones `ENVIADO → ERROR_RED/INCIERTO`)
+- `apps/comprobantes/views.py` (reintento sin adelantar `ENVIADO`)
 - `apps/comprobantes/totals.py` (nuevo, helper compartido)
 - `apps/comprobantes/serializers.py` (usa el helper; expone `indicador_bien_servicio`)
 - `apps/comprobantes/models.py`, `apps/sequences/models.py` + migraciones
 - `tests/dgii/test_xml_builder.py`, `tests/comprobantes/test_totales.py`
+- `tests/dgii/test_emision_servicio.py` (estados, doble envío, timeout)
 - `tests/dgii/test_xml_signing.py` (mock/namespaces al XML nuevo)
 
 ## Cambios en Base de Datos
@@ -102,6 +113,10 @@ Fuera de alcance: firma (F3), autenticación (F4), recepción/consulta (F5), QR/
   emitirse como RFCE (F7). No es un cambio del builder: el XML siempre se puede construir.
 - **`<Comprador/>` vacío en E32**: válido por XSD, pero **riesgo a verificar en sandbox**
   porque DGII podría no aceptarlo. Se mantiene el supuesto hasta probarlo con TesteCF.
+- **Fallo de preparación**: el e-NCF ya persistido no se libera y queda como hueco de
+  secuencia. El reporte de rangos no usados (**ANECF**) queda fuera de alcance. Si el
+  e-NCF se asigna dentro de la misma transacción que falla, la asignación se revierte.
+- **Timeout**: marca `INCIERTO`; el reenvío queda prohibido hasta consultar (F5).
 
 ## Evidencia (XSD v1.0, descargados 2026-12-08)
 
@@ -129,13 +144,15 @@ Fuera de alcance: firma (F3), autenticación (F4), recepción/consulta (F5), QR/
 - [x] F1.6 Builder E34 + tests (commit E34).
 - [x] F1.7 Ajustar `test_xml_signing.py` al XML nuevo (usa fixture propio; test build→firma→XSD en `skip` por F3).
 - [x] F1.8 Suite completa en verde al cierre de cada commit.
+- [x] F1.9 Estados: preparación antes de `ENVIADO`, guardas de doble envío/`INCIERTO`,
+  timeout → `INCIERTO`, evento en fallo de preparación y reintento sin adelantar `ENVIADO`.
 
 ## Gaps
 
 - **F3**: firma en perfil DGII (`C14N` inclusivo, `URI=""`, `FechaHoraFirma` antes de
   `Signature`) y verificación criptográfica. Test end-to-end marcado `skip` hasta entonces.
-- **F5**: `emitir_ecf` sigue marcando `ENVIADO` antes del gate y
-  `ENVIADO → ERROR_RED` no es transición válida.
+- **F5**: consulta tras `INCIERTO` y resto de la tabla de decisión (la transición a
+  `ENVIADO` ya no se adelanta y `ENVIADO → ERROR_RED/INCIERTO` ya es válida).
 - **Sandbox**: validar si `Comprador` vacío en E32 es aceptado por DGII.
 - **Deuda**: `unidad_medida` default `1` = BARR; los clientes deben enviar el código real.
 - **Deuda**: `cantidad` admite 4 decimales pero el XSD solo 1–2; hoy se rechaza al construir.
@@ -157,6 +174,6 @@ Fuera de alcance: firma (F3), autenticación (F4), recepción/consulta (F5), QR/
 
 ## Estado
 
-Commits E31, E32 y E34 completados. Suite completa: `261 passed, 1 skipped` (el skip es
-`build → firma real → validar_ecf`, bloqueado por F3). F1 funcional cerrada; pendiente la
-deuda de estados ENVIADO-antes-del-gate para decidir si entra como commit final de F1 o en F5.
+Commits E31, E32, E34 y commit final de estados completados. Suite completa:
+`271 passed, 1 skipped` (el skip es `build → firma real → validar_ecf`, bloqueado por F3).
+`makemigrations --check` sin cambios. **F1 cerrada**; F3 no inicia sin OK.

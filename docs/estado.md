@@ -105,15 +105,42 @@
   - [x] F1.6 Builder E34 + tests (commit E34)
   - [x] F1.7 Desacoplar `test_xml_signing.py` del builder
   - [x] F1.8 Suite verde al cierre del commit E34 (261 passed, 1 skipped)
+  - [x] F1.9 Estados de envío: preparar antes de `ENVIADO`, guardas de doble envío e
+        `INCIERTO`, timeout → `INCIERTO` (commit final F1)
 - [ ] F3 Firma en perfil DGII
 - [ ] F4 Autenticación (Semilla → ValidarSemilla)
 - [ ] F5 Recepción y consulta
 - [ ] F6 Cierre (QR/timbre, hardening de certificados)
 
-> **Deuda registrada para F5:** `emitir_ecf()` marca `estado_dgii = ENVIADO` antes de
-> construir y validar el XML. Si el gate XSD falla, el comprobante queda como enviado sin
-> haber salido. Además `TRANSICIONES_ESTADO_DGII["ENVIADO"]` no admite `ERROR_RED`, por lo
-> que `_marcar_error_red` fallaría desde ese estado. F2 no toca estados.
+> **Deuda de estados — RESUELTA en el commit final de F1:** `emitir_ecf()` ya no marca
+> `estado_dgii = ENVIADO` antes de construir/validar el XML. La preparación (build, gate
+> pre-firma, firma, gate XSD y guardado) ocurre **dentro del lock y antes** de la
+> transición; si falla, el comprobante conserva su estado y se registra
+> `ComprobanteEvento` + `ultimo_error`. `ENVIADO → ERROR_RED` y `ENVIADO → INCIERTO` ahora
+> son transiciones válidas. Una segunda llamada sobre `ENVIADO` o `INCIERTO` retorna sin
+> preparar ni enviar. Queda para **F5** la consulta tras `INCIERTO` y el resto de la tabla
+> de decisión.
+>
+> **INCIERTO:** ya existía. Sus salidas (`→ ENVIADO`, `→ ERROR_RED`) se usan únicamente
+> como resultado de `aplicar_resultado_dgii()` (consulta). `emitir_ecf()` **nunca**
+> reenvía desde `INCIERTO`; un test fija esa regla.
+>
+> **Timeout:** un timeout de red marca `INCIERTO` (nunca `CONTINGENCIA`). Así se evita el
+> reenvío automático de `reintentar_contingencia` sin consultar antes.
+>
+> **Reintento:** `POST .../reintentar/` ya no adelanta `ENVIADO`; solo encola la tarea.
+> La transición la hace `emitir_ecf()` después de preparar el XML, de modo que un fallo de
+> preparación deja el comprobante en `ERROR_RED`/`CONTINGENCIA` y sigue siendo reintentable.
+>
+> **Secuencia:** si la preparación falla, el e-NCF ya persistido no se libera y queda como
+> hueco de secuencia. Con el nuevo orden, la asignación hecha dentro de la misma transacción
+> se revierte; el hueco aplica a números ya reservados (alta por API o intento previo). El
+> reporte de rangos no usados (**ANECF**) queda **fuera de alcance**.
+>
+> **Bug preexistente corregido:** `DGIILog.save()` usaba `if self.pk` para detectar
+> modificaciones, pero `id` es un `UUIDField` con `default=uuid.uuid4`, así que **toda
+> creación** lanzaba "Los registros de auditoría no pueden modificarse". El camino de envío
+> exitoso nunca había estado cubierto por pruebas. Ahora usa `if not self._state.adding`.
 >
 > **Cambio incompatible F1:** `indicador_bien_servicio` es ahora requerido en
 > `POST /api/v1/comprobantes/` (campo de cada detalle). Los clientes POS deben enviarlo.
@@ -219,3 +246,4 @@ Estas discrepancias quedan documentadas en `docs/studio.md` (§13 y §14) como d
 | 2026-12-08 | DGII e-CF | F1 (commit E31) | Helper de totales, migraciones (`indicador_bien_servicio`, `fecha_vencimiento_secuencia`), `validar_ecf_estructura()`, gate pre-firma y builder E31 alineado al XSD. 18 tests nuevos; suite 240 passed, 1 skipped (F3). API: `indicador_bien_servicio` requerido |
 | 2026-12-08 | DGII e-CF | F1 (commit E32) | Builder E32 (sin `FechaVencimientoSecuencia`, `Comprador` opcional) + bloqueo de envío E32 bajo RD$250,000 antes de firmar/estados/DGII. 8 tests nuevos; suite 248 passed, 1 skipped. Riesgo `<Comprador/>` vacío a verificar en sandbox |
 | 2026-12-08 | DGII e-CF | F1 (commit E34) | Builder E34 con `IndicadorNotaCredito` (≤30 días = 0, ≥31 = 1, fecha RD) e `InformacionReferencia` desde la FK; serializer exige referencia de la misma empresa y `codigo_modificacion` 1–5. 13 tests nuevos; suite 261 passed, 1 skipped |
+| 2026-12-08 | DGII e-CF | F1 (commit final) | Preparación antes de `ENVIADO` bajo lock; guardas de doble envío y `INCIERTO`; `ENVIADO→ERROR_RED/INCIERTO`; timeout→`INCIERTO`; fallo de preparación deja evento y `ultimo_error`; reintento ya no adelanta `ENVIADO`; fix `DGIILog.save()` en creación. 10 tests nuevos; suite 271 passed, 1 skipped |
