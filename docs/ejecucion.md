@@ -1018,6 +1018,7 @@ Fase 0 (Bugs de seguridad existentes)
   - `Comprobante.save()` y `Comprobante.delete()` blindados para rechazar modificaciones fiscales y borrado.
   - Migración `0009_update_immutability_triggers.py` reemplaza la función del trigger para discriminar columnas: no bloquea transiciones legítimas de estado ni actualización de metadatos, pero impide a nivel PostgreSQL cualquier cambio en columnas fiscales y bloquea `DELETE`.
   - Tests añadidos en `apps/comprobantes/tests.py` validando inmutabilidad por modelo y respuestas 409 por API.
+  - Verificación Fase 0: los 409 ahora se prueban también en estado `ANULADO`, y se añadieron pruebas que evaden `save()` (`QuerySet.update()` y `QuerySet.delete()`) para confirmar que el trigger de PostgreSQL bloquea de verdad, no solo el modelo.
 - [x] CF.0.3 `recover-password` con token de un solo uso y respuesta uniforme
   - Eliminada la mutación de contraseña no entregada en `RecoverPasswordView`.
   - El correo de recuperación se envía realmente (vía `notificaciones.services.enviar_correo`) con enlace a `FRONTEND_URL/reset-password?uid=...&token=...`.

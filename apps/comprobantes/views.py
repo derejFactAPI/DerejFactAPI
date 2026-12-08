@@ -143,7 +143,7 @@ class ComprobanteViewSet(viewsets.ModelViewSet):
                     {"detail": "Solo se puede reintentar si estado_dgii es ERROR_RED o CONTINGENCIA."},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
-            c.estado_dgii = Comprobante.ESTADO_DGII_REINTENTANDO
+            c.estado_dgii = Comprobante.ESTADO_DGII_ENVIADO
             c.save(update_fields=["estado_dgii", "actualizado_at"])
             task = reintentar_envio_ecf.delay(str(c.id))
             c.celery_task_id = task.id
