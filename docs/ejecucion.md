@@ -994,21 +994,45 @@ Fase 0 (Bugs de seguridad existentes)
 > **Fuente de verdad XML/DGII:** `docs/dgii/` (XSD y PDFs oficiales). Mientras no exista, las tareas afectadas quedan `BLOQUEADO`.
 
 ### CF.0.0 — Preparación del entorno de verificación
-- [x] `pytest.ini` con `DJANGO_SETTINGS_MODULE` y descubrimiento de `tests.py` + `test_*.py`
+- [x] `pytest.ini` con `DJANGO_SETTINGS_MODULE=core.settings.development` y descubrimiento de `tests.py` + `test_*.py`
 - [x] `pytest-django==4.12.0` en `requirements.txt`
-- [x] `xmlsec==1.3.17` declarado en `requirements.txt` (no estaba)
-- [x] `tests/fixtures/test_pin.txt` creado (lo exigía `tests/dgii/conftest.py`)
-- [x] Clamp en `backoff_con_jitter()` → sin `IndexError`
+- [x] `xmlsec==1.3.17` + `lxml==6.1.1` en `requirements.txt` (la pareja anterior, `lxml 5.4.0`/`xmlsec`, rompía con `libxml2 library version mismatch`)
+- [x] El PIN del certificado de pruebas se cifra al vuelo en `tests/dgii/conftest.py`; no se versiona `tests/fixtures/test_pin.txt`
+- [x] Clamp en `backoff_con_jitter()` → sin `IndexError` (un intento fuera de rango usa el último tramo)
 - [x] Test de webhooks usa códigos de evento, no tuplas
 - [x] Los 3 tests de `users` apuntan a `/api/v1/usuarios/` y esperan 403 con API Key
-- [ ] Venv Linux reproducible creado e instalado (`venv_linux/`)
-- [ ] Suite completa en verde como línea base
+- [x] Venv Linux reproducible creado e instalado (`venv_linux/`, Django 5.0.6)
+- [x] Suite completa en verde como línea base: `181 passed` con `manage.py check` limpio (Django 5.0.6)
 
 ### CF.0 — Seguridad
-- [ ] CF.0.1 Scopes fail-closed con mapa `(método, ruta) → scope`
-- [ ] CF.0.2 Inmutabilidad: guardas de API (409) + trigger por columnas fiscales
-- [ ] CF.0.3 `recover-password` con token de un solo uso y respuesta uniforme
-- [ ] CF.0.4 `AuditLog` firma antes del INSERT (trigger append-only)
+- [x] CF.0.1 Scopes fail-closed con mapa `(método, ruta) → scope`
+  - Corregido regex en `SCOPE_PATTERNS` (eliminado doble espacio en `GET`).
+  - Mapeadas todas las acciones: `POST /comprobantes/` (`comprobantes:crear`), `GET /comprobantes/` y `/{id}/` (`comprobantes:consultar`), `PUT`/`PATCH` (`comprobantes:modificar`), `DELETE` (`comprobantes:eliminar`), `emitir/` (`comprobantes:emitir`), `reintentar/` (`comprobantes:reintentar`), `consultar-dgii/` (`comprobantes:consultar-dgii`), `GET /secuenciales/` (`secuenciales:consultar`), `POST /secuencias/` (`empresa:onboarding`).
+  - Política de denegación por defecto (fail-closed, 403 vía `PermissionDenied`).
+  - Scopes válidos ampliados en `ApiKey.SCOPES_VALIDOS`.
+  - `clientes` reutiliza los scopes del flujo POS de comprobantes (`comprobantes:crear|consultar|modificar|eliminar`) para no invalidar API Keys existentes (decisión D-02).
+  - Pruebas añadidas y pasando en `apps/api_keys/tests.py` y `apps/clientes/tests.py`.
+- [x] CF.0.2 Inmutabilidad: guardas de API (409) + trigger por columnas fiscales
+  - `ComprobanteViewSet` bloquea PUT, PATCH y DELETE respondiendo 409 Conflict para comprobantes en estado `EMITIDO`, `ACEPTADO`, `RECHAZADO` o `ANULADO` (usa `Comprobante.ESTADOS_INMUTABLES`).
+  - `ESTADOS_INMUTABLES` ampliado a `{EMITIDO, ACEPTADO, RECHAZADO, ANULADO}`.
+  - `Comprobante.save()` y `Comprobante.delete()` blindados para rechazar modificaciones fiscales y borrado.
+  - Migración `0009_update_immutability_triggers.py` reemplaza la función del trigger para discriminar columnas: no bloquea transiciones legítimas de estado ni actualización de metadatos, pero impide a nivel PostgreSQL cualquier cambio en columnas fiscales y bloquea `DELETE`.
+  - Tests añadidos en `apps/comprobantes/tests.py` validando inmutabilidad por modelo y respuestas 409 por API.
+  - Verificación Fase 0: los 409 ahora se prueban también en estado `ANULADO`, y se añadieron pruebas que evaden `save()` (`QuerySet.update()` y `QuerySet.delete()`) para confirmar que el trigger de PostgreSQL bloquea de verdad, no solo el modelo.
+- [x] CF.0.3 `recover-password` con token de un solo uso y respuesta uniforme
+  - Eliminada la mutación de contraseña no entregada en `RecoverPasswordView`.
+  - El correo de recuperación se envía realmente (vía `notificaciones.services.enviar_correo`) con enlace a `FRONTEND_URL/reset-password?uid=...&token=...`.
+  - Nuevo endpoint `POST /api/v1/auth/reset-password/` que valida el token, valida la contraseña con `AUTH_PASSWORD_VALIDATORS` y la actualiza.
+  - El token de `default_token_generator` queda invalidado tras el cambio de contraseña (un solo uso) y expira por tiempo.
+  - Respuesta HTTP uniforme que no revela la existencia del correo para prevenir ataques de enumeración.
+  - Tests en `apps/users/tests.py`: envío condicional de correo, cambio efectivo, no reutilización del token, token/uid inválidos, contraseña débil y payload incompleto.
+  - # VERIFICAR: `FRONTEND_URL` (default `http://localhost:3000`) debe configurarse en producción con el dominio real del panel.
+- [x] CF.0.4 `AuditLog` firma antes del INSERT (trigger append-only)
+  - Modificado `AuditLog.save()` para calcular la firma HMAC-SHA256 antes del `INSERT`, eliminando el `.update()` posterior que violaba el trigger `trg_audit_immutable` en PostgreSQL.
+  - Ajustado `creado_at` con `default=timezone.now, editable=False` para preservar el timestamp exacto usado en la firma.
+  - `api_key_prefix` pasa de `varchar(8)` a `varchar(11)`: el middleware guarda el RNC (9–11 dígitos) y el INSERT fallaba con `DataError`/`StringDataRightTruncation`, dejando la transacción rota.
+  - Migración `apps/audit/migrations/0002_alter_auditlog_api_key_prefix_and_more.py`.
+  - Implementadas pruebas en `apps/audit/tests.py` verificando integridad de firma, inmutabilidad y bloqueo de borrado.
 
 ### CF.1 — Máquina de estados fiscal
 - [ ] CF.1.1 `aplicar_resultado_dgii()` atómica e idempotente; enums nuevos; migración de datos

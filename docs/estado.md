@@ -1,6 +1,6 @@
 # Estado de Ejecución — DerejFactAPI
-> Actualizado: 19 de noviembre de 2026
-> Referencia: `docs/ejecucion.md` v2.5.0
+> Actualizado: 21 de noviembre de 2026
+> Referencia: `docs/ejecucion.md` v2.6.0
 
 ---
 
@@ -19,7 +19,7 @@
 | Tests de Firmado XML | 5 | 5 |
 | Documentación — Estudio Técnico | 1 | 1 |
 | **Total** | **49** | **50** |
-| Corrección Fiscal — CF.0 (Seguridad) | 0 | 4 |
+| Corrección Fiscal — CF.0 (Seguridad) | 4 | 4 |
 | Corrección Fiscal — CF.1 (Estados) | 0 | 4 |
 | Corrección Fiscal — CF.2 (Firma/XML) | 0 | 4 |
 | Corrección Fiscal — CF.3 (Operación) | 0 | 4 |
@@ -141,3 +141,12 @@ Estas discrepancias quedan documentadas en `docs/studio.md` (§13 y §14) como d
 | 2026-06-07 | Tests XML | TXML.1–4 | Tests de firmado XML con .p12 autofirmado: fixtures pytest, 10 tests pasan (2 DB-dependientes), fix `xmlsec.KeyFormat.PKCS12` → `PKCS12_PEM` (compatibilidad 1.3.15 ↔ 1.3.17) |
 | 2026-06-07 | Tests XML | TXML.5 | Alineación de `build_ecf_xml()` al XSD oficial DGII: `Id="ECF"`, namespace `http://dgii.gov.do/ecf`, nombres de nodos corregidos, `sign_xml()` con `add_ids()` + `URI="#ECF"`, 13/13 tests no-DB pasan. |
 | 2026-11-19 | Documentación | DOC.1 | Creación de `docs/studio.md`: estudio técnico completo (arquitectura, endpoints con ejemplos, app DGII en profundidad, estados, Celery, tests/CI, hallazgos). Se registran 5 discrepancias entre docs y código |
+| 2026-11-19 | Corrección Fiscal | CF.0.1 | Scopes fail-closed con mapa (método, ruta) -> scope en ApiKeyAuthentication. Tests pasando |
+| 2026-11-19 | Corrección Fiscal | CF.0.2 | Inmutabilidad real: 409 en API (PUT/PATCH/DELETE) para EMITIDO/ACEPTADO/RECHAZADO, trigger Postgres por columnas fiscales y save() blindado. Tests pasando |
+| 2026-11-19 | Corrección Fiscal | CF.0.3 | recover-password no altera contraseñas, usa token de reseteo y respuesta uniforme anti-enumeración. Tests pasando |
+| 2026-11-19 | Corrección Fiscal | CF.0.4 | AuditLog firma HMAC antes del INSERT sin violar trigger append-only de Postgres. Tests pasando |
+| 2026-11-21 | Verificación Fase 0 | CF.0.0 | Reparado el entorno de verificación: `pytest.ini` (faltaba), `pytest-django`, `lxml==6.1.1`+`xmlsec==1.3.17` (libxml2 2.14.6), PIN cifrado al vuelo, clamp de backoff, test de webhooks con códigos. Línea base: **181 passed**, `check` limpio con Django 5.0.6 |
+| 2026-11-21 | Verificación Fase 0 | CF.0.1 | Añadidos patrones de scope para `clientes` (reusa scopes de comprobantes). Tests de `clientes` y `api_keys` en verde |
+| 2026-11-21 | Verificación Fase 0 | CF.0.2 | Guards 409 ahora cubren `ANULADO` vía `ESTADOS_INMUTABLES` |
+| 2026-11-21 | Verificación Fase 0 | CF.0.3 | Flujo de recuperación completo: correo real con enlace + `POST /auth/reset-password/` (token de un solo uso). 7 tests nuevos |
+| 2026-11-21 | Verificación Fase 0 | CF.0.4 | `api_key_prefix` 8→11 + migración `audit/0002`; el middleware de auditoría ya puede insertar sin `DataError` |

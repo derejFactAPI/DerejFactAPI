@@ -13,11 +13,11 @@ SEGURIDAD Y CUMPLIMIENTO:
 - paquete_id FK registra exactamente qué paquete fue consumido.
 
 ESTADOS:
-  BORRADOR → PENDIENTE → PROCESANDO → ACEPTADO
-                                    ↘ RECHAZADO → (corregir, re-emitir con nuevo e-NCF)
-                    ANULADO (desde ACEPTADO, con nota de crédito)
-                    ERROR (falla técnica)
-                    CONTINGENCIA (reintento automático cuando DGII falla)
+  BORRADOR → PENDIENTE → EMITIDO → ACEPTADO / ACEPTADO_CONDICIONAL
+                                  ↘ RECHAZADO (corregir, re-emitir con nuevo e-NCF)
+              ERROR (falla técnica)
+              CONTINGENCIA (reintento automático cuando DGII falla)
+  ANULADO (terminal; requiere nota de crédito fuera de este modelo)
 """
 import uuid
 from decimal import Decimal
@@ -35,18 +35,16 @@ class Comprobante(models.Model):
     # ─── Estados ──────────────────────────────────────────────────────────────
     ESTADO_BORRADOR = "BORRADOR"
     ESTADO_PENDIENTE = "PENDIENTE"
-    ESTADO_PROCESANDO = "PROCESANDO"
+    ESTADO_EMITIDO = "EMITIDO"
     ESTADO_ACEPTADO = "ACEPTADO"
     ESTADO_RECHAZADO = "RECHAZADO"
     ESTADO_ANULADO = "ANULADO"
     ESTADO_ERROR = "ERROR"
     ESTADO_CONTINGENCIA = "CONTINGENCIA"
-    ESTADO_EMITIDO = "EMITIDO"
 
     ESTADOS = [
         (ESTADO_BORRADOR, "Borrador"),
         (ESTADO_PENDIENTE, "Pendiente de envío"),
-        (ESTADO_PROCESANDO, "Procesando en DGII"),
         (ESTADO_EMITIDO, "Emitido"),
         (ESTADO_ACEPTADO, "Aceptado por DGII"),
         (ESTADO_RECHAZADO, "Rechazado por DGII"),
@@ -58,24 +56,28 @@ class Comprobante(models.Model):
     # ─── Estados DGII ─────────────────────────────────────────────────────────
     ESTADO_DGII_SIN_ENVIAR = "SIN_ENVIAR"
     ESTADO_DGII_ENVIADO = "ENVIADO"
+    ESTADO_DGII_EN_PROCESO = "EN_PROCESO"
     ESTADO_DGII_ACEPTADO = "ACEPTADO"
+    ESTADO_DGII_ACEPTADO_CONDICIONAL = "ACEPTADO_CONDICIONAL"
     ESTADO_DGII_RECHAZADO = "RECHAZADO"
-    ESTADO_DGII_CONTINGENCIA = "CONTINGENCIA"
-    ESTADO_DGII_REINTENTANDO = "REINTENTANDO"
+    ESTADO_DGII_INCIERTO = "INCIERTO"
     ESTADO_DGII_ERROR_RED = "ERROR_RED"
+    ESTADO_DGII_CONTINGENCIA = "CONTINGENCIA"
 
     ESTADOS_DGII_CHOICES = [
         (ESTADO_DGII_SIN_ENVIAR, "Sin enviar"),
         (ESTADO_DGII_ENVIADO, "Enviado a DGII"),
+        (ESTADO_DGII_EN_PROCESO, "En Proceso"),
         (ESTADO_DGII_ACEPTADO, "Aceptado por DGII"),
+        (ESTADO_DGII_ACEPTADO_CONDICIONAL, "Aceptado Condicional"),
         (ESTADO_DGII_RECHAZADO, "Rechazado por DGII"),
-        (ESTADO_DGII_CONTINGENCIA, "Contingencia"),
-        (ESTADO_DGII_REINTENTANDO, "Reintentando"),
+        (ESTADO_DGII_INCIERTO, "Incierto"),
         (ESTADO_DGII_ERROR_RED, "Error de red"),
+        (ESTADO_DGII_CONTINGENCIA, "Contingencia"),
     ]
 
     # Estados que hacen el comprobante inmutable
-    ESTADOS_INMUTABLES = {ESTADO_ACEPTADO, ESTADO_ANULADO}
+    ESTADOS_INMUTABLES = {ESTADO_EMITIDO, ESTADO_ACEPTADO, ESTADO_RECHAZADO, ESTADO_ANULADO}
 
     # ─── Condición de pago ────────────────────────────────────────────────────
     CONDICION_CONTADO = "CONTADO"
@@ -159,11 +161,16 @@ class Comprobante(models.Model):
     # Respuesta DGII
     estado = models.CharField(max_length=15, choices=ESTADOS, default=ESTADO_BORRADOR)
     estado_dgii = models.CharField(
-        max_length=15, choices=ESTADOS_DGII_CHOICES, default=ESTADO_DGII_SIN_ENVIAR,
+        max_length=25, choices=ESTADOS_DGII_CHOICES, default=ESTADO_DGII_SIN_ENVIAR,
     )
     celery_task_id = models.CharField(max_length=255, blank=True)
     track_id_dgii = models.CharField(max_length=255, blank=True)
     codigo_seguridad_dgii = models.CharField(max_length=255, blank=True)
+    mensajes_dgii = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="Lista de mensajes (código y valor) devueltos por la DGII.",
+    )
 
     # URL de impresión e imagen QR (obligatorio en comprobante impreso)
     impresion_url = models.URLField(blank=True)
@@ -259,26 +266,42 @@ class Comprobante(models.Model):
     # ─── Máquina de estados ────────────────────────────────────────────────────
 
     TRANSICIONES_PERMITIDAS = {
-        "BORRADOR":    {"PENDIENTE", "EMITIDO"},
-        "PENDIENTE":   {"PROCESANDO", "EMITIDO"},
-        "PROCESANDO":  {"ACEPTADO", "RECHAZADO", "ERROR", "CONTINGENCIA"},
-        "EMITIDO":     {"ANULADO", "CONTINGENCIA"},
-        "ACEPTADO":    {"ANULADO"},
-        "RECHAZADO":   {"BORRADOR"},
-        "ERROR":       {"PENDIENTE"},
-        "CONTINGENCIA":{"PENDIENTE"},
-        "ANULADO":     set(),
+        "BORRADOR":     {"PENDIENTE", "EMITIDO", "ERROR", "CONTINGENCIA", "ANULADO"},
+        "PENDIENTE":    {"EMITIDO", "ERROR"},
+        "EMITIDO":      {"ACEPTADO", "RECHAZADO", "CONTINGENCIA"},
+        "ACEPTADO":     set(),
+        "RECHAZADO":    {"EMITIDO"},  # # VERIFICAR: regla del e-NCF tras rechazo según normativa DGII
+        "CONTINGENCIA": {"EMITIDO"},
+        "ERROR":        {"BORRADOR", "EMITIDO"},
+        "ANULADO":      set(),
     }
 
     TRANSICIONES_ESTADO_DGII = {
-        "SIN_ENVIAR":   {"ENVIADO"},
-        "ENVIADO":      {"ACEPTADO", "RECHAZADO", "CONTINGENCIA", "ERROR_RED"},
-        "RECHAZADO":    {"REINTENTANDO"},
-        "CONTINGENCIA": {"REINTENTANDO"},
-        "ERROR_RED":    {"REINTENTANDO"},
-        "REINTENTANDO": {"ENVIADO"},
-        "ACEPTADO":     set(),
+        "SIN_ENVIAR":           {"ENVIADO", "INCIERTO", "ERROR_RED", "CONTINGENCIA"},
+        "ENVIADO":              {"EN_PROCESO", "ACEPTADO", "ACEPTADO_CONDICIONAL", "RECHAZADO"},
+        "EN_PROCESO":           {"EN_PROCESO", "ACEPTADO", "ACEPTADO_CONDICIONAL", "RECHAZADO"},
+        "INCIERTO":             {"ENVIADO", "ERROR_RED"},  # solo tras consulta
+        "ERROR_RED":            {"ENVIADO", "INCIERTO", "CONTINGENCIA"},
+        "CONTINGENCIA":         {"ENVIADO", "INCIERTO"},
+        "RECHAZADO":            {"ENVIADO"},  # # VERIFICAR: regla del e-NCF tras rechazo según normativa DGII
+        "ACEPTADO":             set(),
+        "ACEPTADO_CONDICIONAL": set(),
     }
+
+    @classmethod
+    def derivar_estado_desde_dgii(cls, estado_dgii: str, estado_actual: str = "BORRADOR") -> str:
+        mapa = {
+            cls.ESTADO_DGII_ENVIADO: cls.ESTADO_EMITIDO,
+            cls.ESTADO_DGII_INCIERTO: cls.ESTADO_EMITIDO,
+            cls.ESTADO_DGII_ERROR_RED: cls.ESTADO_EMITIDO,
+            cls.ESTADO_DGII_EN_PROCESO: cls.ESTADO_EMITIDO,
+            cls.ESTADO_DGII_ACEPTADO: cls.ESTADO_ACEPTADO,
+            cls.ESTADO_DGII_ACEPTADO_CONDICIONAL: cls.ESTADO_ACEPTADO,
+            cls.ESTADO_DGII_RECHAZADO: cls.ESTADO_RECHAZADO,
+            cls.ESTADO_DGII_CONTINGENCIA: cls.ESTADO_CONTINGENCIA,
+            cls.ESTADO_DGII_SIN_ENVIAR: cls.ESTADO_ERROR if estado_actual != cls.ESTADO_BORRADOR else cls.ESTADO_BORRADOR,
+        }
+        return mapa.get(estado_dgii, cls.ESTADO_EMITIDO)
 
     # ─── Inmutabilidad ────────────────────────────────────────────────────────
 
@@ -290,12 +313,36 @@ class Comprobante(models.Model):
         """
         if self.pk:
             try:
-                original = Comprobante.objects.values("estado", "estado_dgii").get(pk=self.pk)
-                if original["estado"] in self.ESTADOS_INMUTABLES:
+                original = Comprobante.objects.values(
+                    "estado", "estado_dgii", "encf", "tipo_ecf", "empresa_id",
+                    "monto_total", "monto_gravado", "monto_exento", "monto_itbis"
+                ).get(pk=self.pk)
+                if original["estado"] in {self.ESTADO_ACEPTADO, self.ESTADO_ANULADO}:
                     raise ValidationError(
                         f"No se puede modificar un comprobante en estado "
                         f"'{original['estado']}'. Es inmutable por cumplimiento fiscal."
                     )
+                if original["estado"] in {self.ESTADO_EMITIDO, self.ESTADO_RECHAZADO}:
+                    if (
+                        self.encf != original["encf"]
+                        or self.tipo_ecf != original["tipo_ecf"]
+                        or self.empresa_id != original["empresa_id"]
+                        or self.monto_total != original["monto_total"]
+                        or self.monto_gravado != original["monto_gravado"]
+                        or self.monto_exento != original["monto_exento"]
+                        or self.monto_itbis != original["monto_itbis"]
+                    ):
+                        raise ValidationError(
+                            f"No se pueden modificar los datos fiscales de un comprobante en estado '{original['estado']}'."
+                        )
+                    if (
+                        self.estado == original["estado"]
+                        and self.estado_dgii == original["estado_dgii"]
+                        and not kwargs.get("update_fields")
+                    ):
+                        raise ValidationError(
+                            f"No se puede modificar un comprobante en estado '{original['estado']}'. Es inmutable por cumplimiento fiscal."
+                        )
                 if self.estado != original["estado"]:
                     if self.estado not in self.TRANSICIONES_PERMITIDAS.get(
                             original["estado"], set()):
@@ -502,8 +549,8 @@ class ComprobanteEvento(models.Model):
         related_name="eventos",
     )
 
-    estado_anterior = models.CharField(max_length=15, blank=True)
-    estado_nuevo = models.CharField(max_length=15)
+    estado_anterior = models.CharField(max_length=30, blank=True)
+    estado_nuevo = models.CharField(max_length=30)
     mensaje = models.TextField(blank=True)
     datos_extra = models.JSONField(null=True, blank=True)
     creado_at = models.DateTimeField(auto_now_add=True)
@@ -522,7 +569,7 @@ class ComprobanteEvento(models.Model):
 
     def save(self, *args, **kwargs):
         """Los eventos son inmutables — solo inserción."""
-        if self.pk:
+        if not self._state.adding:
             raise ValidationError("Los eventos de comprobante no pueden modificarse.")
         super().save(*args, **kwargs)
 

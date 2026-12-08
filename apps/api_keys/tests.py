@@ -93,3 +93,48 @@ class ApiKeyApiTests(APITestCase):
             HTTP_AUTHORIZATION=f"Api-Key {token}",
         )
         self.assertEqual(resp.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_api_key_without_scopes_gets_403_on_all_routes(self):
+        key, token = ApiKey.crear(
+            empresa=self.empresa,
+            nombre="POS Sin Scopes",
+            creado_por=self.superadmin,
+            scopes=[],
+            allowed_ips=[],
+        )
+        self.client.force_authenticate(user=None)
+        fake_uuid = "00000000-0000-0000-0000-000000000001"
+        routes = [
+            ("post", "/api/v1/comprobantes/"),
+            ("get", "/api/v1/comprobantes/"),
+            ("get", f"/api/v1/comprobantes/{fake_uuid}/"),
+            ("put", f"/api/v1/comprobantes/{fake_uuid}/"),
+            ("patch", f"/api/v1/comprobantes/{fake_uuid}/"),
+            ("delete", f"/api/v1/comprobantes/{fake_uuid}/"),
+            ("post", f"/api/v1/comprobantes/{fake_uuid}/emitir/"),
+            ("post", f"/api/v1/comprobantes/{fake_uuid}/reintentar/"),
+            ("post", f"/api/v1/comprobantes/{fake_uuid}/consultar-dgii/"),
+            ("get", "/api/v1/secuenciales/"),
+            ("get", "/api/v1/planes/"),  # Ruta no mapeada (política fail-closed)
+        ]
+        for method, url in routes:
+            client_method = getattr(self.client, method)
+            resp = client_method(url, HTTP_AUTHORIZATION=f"Api-Key {token}")
+            self.assertEqual(
+                resp.status_code,
+                status.HTTP_403_FORBIDDEN,
+                f"Fallo en {method.upper()} {url}: esperaba 403, obtuvo {resp.status_code}",
+            )
+
+    def test_api_key_with_matching_scope_passes_scope_validation(self):
+        key, token = ApiKey.crear(
+            empresa=self.empresa,
+            nombre="POS Con Consulta",
+            creado_por=self.superadmin,
+            scopes=["comprobantes:consultar"],
+            allowed_ips=[],
+        )
+        self.client.force_authenticate(user=None)
+        resp = self.client.get("/api/v1/comprobantes/", HTTP_AUTHORIZATION=f"Api-Key {token}")
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+

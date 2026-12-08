@@ -71,14 +71,47 @@ class ComprobanteViewSet(viewsets.ModelViewSet):
     def _check_idempotency(self, key):
         return Comprobante.objects.filter(idempotency_key=key).first()
 
+    def update(self, request, *args, **kwargs):
+        comprobante = self.get_object()
+        if comprobante.estado in Comprobante.ESTADOS_INMUTABLES:
+            return Response(
+                {"detail": f"Un comprobante en estado {comprobante.estado} no puede ser modificado."},
+                status=status.HTTP_409_CONFLICT,
+            )
+        if comprobante.estado != "BORRADOR":
+            return Response(
+                {"detail": "Solo se puede modificar un comprobante en estado BORRADOR."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return super().update(request, *args, **kwargs)
+
     def partial_update(self, request, *args, **kwargs):
         comprobante = self.get_object()
+        if comprobante.estado in Comprobante.ESTADOS_INMUTABLES:
+            return Response(
+                {"detail": f"Un comprobante en estado {comprobante.estado} no puede ser modificado."},
+                status=status.HTTP_409_CONFLICT,
+            )
         if comprobante.estado != "BORRADOR":
             return Response(
                 {"detail": "Solo se puede modificar un comprobante en estado BORRADOR."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
         return super().partial_update(request, *args, **kwargs)
+
+    def destroy(self, request, *args, **kwargs):
+        comprobante = self.get_object()
+        if comprobante.estado in Comprobante.ESTADOS_INMUTABLES:
+            return Response(
+                {"detail": f"Un comprobante en estado {comprobante.estado} no puede ser eliminado."},
+                status=status.HTTP_409_CONFLICT,
+            )
+        if comprobante.estado != "BORRADOR":
+            return Response(
+                {"detail": "Solo se puede eliminar un comprobante en estado BORRADOR."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return super().destroy(request, *args, **kwargs)
 
     @action(detail=True, methods=["post"], url_path="consultar-dgii")
     def consultar_dgii(self, request, pk=None):
@@ -110,7 +143,7 @@ class ComprobanteViewSet(viewsets.ModelViewSet):
                     {"detail": "Solo se puede reintentar si estado_dgii es ERROR_RED o CONTINGENCIA."},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
-            c.estado_dgii = Comprobante.ESTADO_DGII_REINTENTANDO
+            c.estado_dgii = Comprobante.ESTADO_DGII_ENVIADO
             c.save(update_fields=["estado_dgii", "actualizado_at"])
             task = reintentar_envio_ecf.delay(str(c.id))
             c.celery_task_id = task.id

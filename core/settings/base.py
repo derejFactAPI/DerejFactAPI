@@ -136,6 +136,10 @@ AUTH_PASSWORD_VALIDATORS = [
     },
 ]
 
+# Expiración del enlace de recuperación de contraseña.
+# El correo enviado al usuario promete 1 hora; el default de Django son 3 días.
+PASSWORD_RESET_TIMEOUT = env.int('PASSWORD_RESET_TIMEOUT', default=3600)
+
 
 # ─── Internacionalización ─────────────────────────────────────────────────────
 # Internationalization
@@ -236,6 +240,8 @@ EMAIL_USE_TLS = env.bool('EMAIL_USE_TLS', default=True)
 EMAIL_HOST_USER = env.str('EMAIL_HOST_USER', default='')
 EMAIL_HOST_PASSWORD = env.str('EMAIL_HOST_PASSWORD', default='')
 DEFAULT_FROM_EMAIL = env.str('DEFAULT_FROM_EMAIL', default='noreply@derejsoft.com')
+# URL del panel web usada para construir enlaces en correos transaccionales.
+FRONTEND_URL = env.str('FRONTEND_URL', default='http://localhost:3000')
 
 # ─── Sentry config (init se hace en production.py después de todos los settings) ─
 ENVIRONMENT: str = env.str('ENVIRONMENT', default='development')

@@ -17,9 +17,9 @@ def p12_pin() -> bytes:
 
 
 @pytest.fixture
-def p12_pin_encrypted() -> str:
-    pin_txt = FIXTURES_DIR / "test_pin.txt"
-    return pin_txt.read_text().strip()
+def p12_pin_encrypted(p12_pin: bytes, fernet_key: bytes) -> str:
+    """Genera el PIN cifrado al vuelo: no se versiona ningún secreto."""
+    return Fernet(fernet_key).encrypt(p12_pin).decode()
 
 
 @pytest.fixture

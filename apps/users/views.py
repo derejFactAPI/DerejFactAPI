@@ -88,33 +88,111 @@ class UsuarioViewSet(viewsets.ModelViewSet):
 
 
 from rest_framework.views import APIView
+from django.contrib.auth.tokens import default_token_generator
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.utils.http import urlsafe_base64_encode, urlsafe_base64_decode
+from django.utils.encoding import force_bytes, force_str
+
+from notificaciones.services import enviar_correo
+
+
+MENSAJE_RECUPERACION = (
+    "Si el correo está registrado en el sistema, recibirás instrucciones "
+    "para restablecer tu contraseña."
+)
 
 
 class RecoverPasswordView(APIView):
     """
-    Simula la recuperación de contraseña.
-    Por ahora no envía email, solo genera un password aleatorio o un token
-    y lo retorna (SOLO PARA DESARROLLO).
+    Recuperación de contraseña con token de un solo uso y expiración.
+    Respuesta uniforme para prevenir enumeración de cuentas.
+    No muta la contraseña del usuario hasta que se confirme el reseteo con el token.
     """
     permission_classes = [permissions.AllowAny]
 
     def post(self, request):
         email = request.data.get("email")
         if not email:
-            return Response({"error": "Debe proveer un email"}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({"error": "Debe proveer un email."}, status=status.HTTP_400_BAD_REQUEST)
+
+        user = Usuario.objects.filter(email=email, is_active=True).first()
+        if user:
+            token = default_token_generator.make_token(user)
+            uid = urlsafe_base64_encode(force_bytes(user.pk))
+            enlace = (
+                f"{settings.FRONTEND_URL.rstrip('/')}/reset-password"
+                f"?uid={uid}&token={token}"
+            )
+            enviar_correo(
+                destinatario=user.email,
+                asunto="Restablece tu contraseña — DerejFact",
+                cuerpo_html=(
+                    "<p>Recibimos una solicitud para restablecer tu contraseña.</p>"
+                    f'<p><a href="{enlace}">Restablecer contraseña</a></p>'
+                    "<p>Si no fuiste tú, ignora este correo. El enlace expira "
+                    "en 1 hora y solo puede usarse una vez.</p>"
+                ),
+                cuerpo_texto=(
+                    "Recibimos una solicitud para restablecer tu contraseña.\n"
+                    f"Abre este enlace: {enlace}\n"
+                    "El enlace expira en 1 hora y solo puede usarse una vez."
+                ),
+            )
+            if settings.DEBUG:
+                logger.debug("[DEV ONLY] Token de reseteo para %s: uid=%s, token=%s", user.email, uid, token)
+
+        return Response(
+            {"mensaje": MENSAJE_RECUPERACION},
+            status=status.HTTP_200_OK,
+        )
+
+
+class ResetPasswordView(APIView):
+    """
+    Consume el token de recuperación y fija la nueva contraseña.
+
+    El token de Django incluye el hash de la contraseña, por lo que queda
+    invalidado automáticamente tras el cambio (un solo uso) y expira por tiempo.
+    """
+    permission_classes = [permissions.AllowAny]
+
+    def post(self, request):
+        uid = request.data.get("uid", "")
+        token = request.data.get("token", "")
+        nueva = request.data.get("new_password") or request.data.get("password")
+
+        if not uid or not token or not nueva:
+            return Response(
+                {"error": "Debe proveer uid, token y new_password."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         try:
-            user = Usuario.objects.get(email=email)
-            temp_password = get_random_string(length=12)
-            user.set_password(temp_password)
-            user.save()
+            user_id = force_str(urlsafe_base64_decode(uid))
+            user = Usuario.objects.get(pk=user_id, is_active=True)
+        except (TypeError, ValueError, OverflowError, DjangoValidationError,
+                Usuario.DoesNotExist):
+            return Response(
+                {"error": "Token inválido o expirado."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
-            if settings.DEBUG:
-                logger.debug("[DEV ONLY] temp_password: %s", temp_password)
+        if not default_token_generator.check_token(user, token):
+            return Response(
+                {"error": "Token inválido o expirado."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
-            return Response({
-                "mensaje": "Si el correo existe, recibirás instrucciones.",
-            })
+        try:
+            validate_password(nueva, user)
+        except DjangoValidationError as exc:
+            return Response({"error": exc.messages}, status=status.HTTP_400_BAD_REQUEST)
 
-        except Usuario.DoesNotExist:
-            return Response({"mensaje": "Si el email existe, se han enviado las instrucciones."})
+        user.set_password(nueva)
+        user.save(update_fields=["password"])
+
+        return Response(
+            {"mensaje": "Contraseña actualizada correctamente."},
+            status=status.HTTP_200_OK,
+        )

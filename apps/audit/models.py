@@ -18,6 +18,7 @@ import uuid
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.conf import settings
+from django.utils import timezone
 
 
 def _calcular_firma(data: dict) -> str:
@@ -76,7 +77,7 @@ class AuditLog(models.Model):
         blank=True,
         related_name="audit_logs",
     )
-    api_key_prefix = models.CharField(max_length=8, blank=True)
+    api_key_prefix = models.CharField(max_length=11, blank=True)
 
     # Qué hizo
     accion = models.CharField(max_length=20, choices=ACCIONES)
@@ -97,7 +98,7 @@ class AuditLog(models.Model):
     # Datos adicionales (sin datos sensibles)
     extra = models.JSONField(null=True, blank=True)
 
-    creado_at = models.DateTimeField(auto_now_add=True)
+    creado_at = models.DateTimeField(default=timezone.now, editable=False)
 
     # CORREGIDO: HMAC del contenido para detectar manipulación
     # Si alguien hace .update() directo en la DB o via ORM, el HMAC no coincidirá.
@@ -140,27 +141,19 @@ class AuditLog(models.Model):
     def save(self, *args, **kwargs):
         """
         Append-only a nivel Python.
-        NOTA: También hay un trigger en la migración para bloquear UPDATE a nivel DB.
+        Calcula la firma HMAC antes del INSERT en la base de datos para no violar
+        el trigger append-only de PostgreSQL (trg_audit_immutable).
         """
-        if self.pk:
+        if not self._state.adding:
             raise ValidationError(
                 "Los registros de auditoría no pueden modificarse."
             )
 
-        super().save(*args, **kwargs)
+        if not self.creado_at:
+            self.creado_at = timezone.now()
 
-        datos = {
-            "id": str(self.id),
-            "empresa_id": str(self.empresa_id) if self.empresa_id else None,
-            "usuario_id": str(self.usuario_id) if self.usuario_id else None,
-            "accion": self.accion,
-            "recurso": self.recurso,
-            "recurso_id": self.recurso_id,
-            "ip": self.ip,
-            "creado_at": str(self.creado_at),
-        }
-        self.signature = _calcular_firma(datos)
-        AuditLog.objects.filter(pk=self.pk).update(signature=self.signature)
+        self.signature = _calcular_firma(self._datos_para_firma())
+        super().save(*args, **kwargs)
 
     def delete(self, *args, **kwargs):
         raise ValidationError(
