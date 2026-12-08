@@ -24,6 +24,7 @@
 | Corrección Fiscal — CF.2 (Firma/XML) | 0 | 4 |
 | Corrección Fiscal — CF.3 (Operación) | 0 | 4 |
 | Corrección Fiscal — CF.4 (Secundarias) | 0 | 7 |
+| DGII e-CF — F2 Validación XSD local | 8 | 8 |
 
 ---
 
@@ -84,6 +85,26 @@
 - [x] DGII.8 Crear `DGIILogViewSet`
 - [x] DGII.9 Agregar 3 `@action` a `ComprobanteViewSet`
 - [x] DGII.10 Registrar rutas + admin
+
+### DGII e-CF — Corrección de integración (F1–F6)
+- [x] F2.1 Vendorizar originales E31/E32/E34 en `apps/dgii/schemas/originales/`
+- [x] F2.2 Vendorizar copias corregidas + `README.md` con URLs y SHA-256
+- [x] F2.3 `.gitattributes` con `apps/dgii/schemas/** -text`
+- [x] F2.4 `xsd_validator.py` con caché por hilo y errores legibles
+- [x] F2.5 Gate post-firma en `_ejecutar_envio` (antes de guardar y de enviar)
+- [x] F2.6 Fixtures estructurales válidos E31/E32/E34
+- [x] F2.7 22 tests: esquemas, parche, hashes, válidos, inválidos y gate
+- [x] F2.8 Suite completa en verde (209 passed)
+- [ ] F1 Builder alineado al XSD
+- [ ] F3 Firma en perfil DGII
+- [ ] F4 Autenticación (Semilla → ValidarSemilla)
+- [ ] F5 Recepción y consulta
+- [ ] F6 Cierre (QR/timbre, hardening de certificados)
+
+> **Deuda registrada para F5:** `emitir_ecf()` marca `estado_dgii = ENVIADO` antes de
+> construir y validar el XML. Si el gate XSD falla, el comprobante queda como enviado sin
+> haber salido. Además `TRANSICIONES_ESTADO_DGII["ENVIADO"]` no admite `ERROR_RED`, por lo
+> que `_marcar_error_red` fallaría desde ese estado. F2 no toca estados.
 
 ### Fase 3 — Deuda Técnica
 - ✅ 3.1 `CleanModelSerializer` con `partial=True`
@@ -150,3 +171,4 @@ Estas discrepancias quedan documentadas en `docs/studio.md` (§13 y §14) como d
 | 2026-11-21 | Verificación Fase 0 | CF.0.2 | Guards 409 ahora cubren `ANULADO` vía `ESTADOS_INMUTABLES` |
 | 2026-11-21 | Verificación Fase 0 | CF.0.3 | Flujo de recuperación completo: correo real con enlace + `POST /auth/reset-password/` (token de un solo uso). 7 tests nuevos |
 | 2026-11-21 | Verificación Fase 0 | CF.0.4 | `api_key_prefix` 8→11 + migración `audit/0002`; el middleware de auditoría ya puede insertar sin `DataError` |
+| 2026-12-08 | DGII e-CF | F2 | XSD oficiales vendorizados (E31/E32/E34) con originales + parche E31 documentado por SHA-256; validador lxml con caché por hilo y gate post-firma en `_ejecutar_envio`. 22 tests nuevos, suite 209 passed. Deuda F5: `emitir_ecf` marca ENVIADO antes del gate |

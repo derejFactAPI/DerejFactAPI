@@ -14,6 +14,7 @@ from sequences.services import obtener_proximo_encf
 from dgii.utils.dgii_client import DgiiClient, DgiiClientError
 from dgii.utils.xml_builder import build_ecf_xml
 from dgii.utils.xml_signer import sign_xml
+from dgii.utils.xsd_validator import validar_ecf
 
 
 def _crear_evento(comprobante, estado_anterior, estado_nuevo, mensaje=""):
@@ -98,6 +99,11 @@ def _ejecutar_envio(comprobante: Comprobante) -> tuple[dict, int]:
     cert_path = _cert_path_for_empresa(comprobante.empresa)
     cert_pin = _get_cert_pin(comprobante.empresa)
     xml_firmado = sign_xml(xml_bytes, cert_path, cert_pin)
+
+    # Gate F2: el XSD de DGII exige la firma (xs:any minOccurs=1), así que se valida el
+    # XML ya firmado, que es el artefacto exacto que se envía. Un XML inválido no se
+    # guarda ni sale a la red.
+    validar_ecf(xml_firmado, comprobante.tipo_ecf)
 
     xml_path = _xml_path_for_comprobante(comprobante)
     xml_hash = _save_xml(xml_firmado, xml_path)
