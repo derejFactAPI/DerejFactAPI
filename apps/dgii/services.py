@@ -14,7 +14,7 @@ from sequences.services import obtener_proximo_encf
 from dgii.utils.dgii_client import DgiiClient, DgiiClientError
 from dgii.utils.xml_builder import build_ecf_xml
 from dgii.utils.xml_signer import sign_xml
-from dgii.utils.xsd_validator import validar_ecf
+from dgii.utils.xsd_validator import validar_ecf, validar_ecf_estructura
 
 
 def _crear_evento(comprobante, estado_anterior, estado_nuevo, mensaje=""):
@@ -96,6 +96,11 @@ def _ejecutar_envio(comprobante: Comprobante) -> tuple[dict, int]:
     """
     detalles = list(comprobante.detalles.all())
     xml_bytes = build_ecf_xml(comprobante, detalles)
+
+    # Gate F1 (pre-firma): detecta XML inválido antes de firmar. No cuesta criptografía
+    # y evita gastar el certificado en un documento que la DGII rechazaría por estructura.
+    validar_ecf_estructura(xml_bytes, comprobante.tipo_ecf)
+
     cert_path = _cert_path_for_empresa(comprobante.empresa)
     cert_pin = _get_cert_pin(comprobante.empresa)
     xml_firmado = sign_xml(xml_bytes, cert_path, cert_pin)

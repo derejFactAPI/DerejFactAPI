@@ -99,14 +99,14 @@ Fuera de alcance: firma (F3), autenticación (F4), recepción/consulta (F5), QR/
 
 - [x] F1.0 Extraer `apps/comprobantes/totals.py` (commit aparte) con test de caracterización
   del serializer.
-- [ ] F1.1 Migraciones + modelos (`indicador_bien_servicio`, `fecha_vencimiento_secuencia`).
-- [ ] F1.2 `validar_ecf_estructura()` con placeholders.
-- [ ] F1.3 Gate pre-firma en `_ejecutar_envio`.
-- [ ] F1.4 Builder E31 + tests (commit E31).
+- [x] F1.1 Migraciones + modelos (`indicador_bien_servicio`, `fecha_vencimiento_secuencia`).
+- [x] F1.2 `validar_ecf_estructura()` con placeholders.
+- [x] F1.3 Gate pre-firma en `_ejecutar_envio`.
+- [x] F1.4 Builder E31 + tests (commit E31).
 - [ ] F1.5 Builder E32 + tests (commit E32).
 - [ ] F1.6 Builder E34 + tests (commit E34).
-- [ ] F1.7 Ajustar `test_xml_signing.py` al XML nuevo.
-- [ ] F1.8 Suite completa en verde al cierre de cada commit.
+- [x] F1.7 Ajustar `test_xml_signing.py` al XML nuevo (usa fixture propio; test build→firma→XSD en `skip` por F3).
+- [x] F1.8 Suite completa en verde al cierre de cada commit.
 
 ## Gaps
 
@@ -117,7 +117,13 @@ Fuera de alcance: firma (F3), autenticación (F4), recepción/consulta (F5), QR/
 - **Sandbox**: validar si `Comprador` vacío en E32 es aceptado por DGII.
 - **Deuda**: `unidad_medida` default `1` = BARR; los clientes deben enviar el código real.
 - **Deuda**: `cantidad` admite 4 decimales pero el XSD solo 1–2; hoy se rechaza al construir.
+- **Bug preexistente (fuera de alcance)**: el trigger `trg_detalle_immutable`
+  (`comprobantes/0002`) retorna `NEW` en un DELETE (`NEW` es NULL), por lo que PostgreSQL
+  cancela silenciosamente cualquier borrado de `ComprobanteDetalle`. Detectado al escribir
+  el test de "sin detalles"; el test pasa una lista vacía al builder.
+- **Auditoría**: el test de borrado de detalles queda pendiente de un feature propio.
 
 ## Estado
 
-En implementación. Commit 1: helper de totales.
+Commit E31 completado. Suite completa: `240 passed, 1 skipped` (el skip es
+`build → firma real → validar_ecf`, bloqueado por F3). Siguiente: commit E32.

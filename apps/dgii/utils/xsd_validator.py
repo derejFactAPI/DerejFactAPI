@@ -6,7 +6,9 @@ El XSD exige un elemento final por `xs:any minOccurs="1"`: la firma. Por eso se 
 XML **ya firmado**, que es exactamente el artefacto que se envía a DGII.
 """
 import threading
+from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from lxml import etree
 
@@ -62,6 +64,15 @@ def esquema_para(tipo_ecf: int) -> etree.XMLSchema:
     return esquema
 
 
+def _validar_nodo(nodo, tipo_ecf) -> None:
+    esquema = esquema_para(tipo_ecf)
+    if esquema.validate(nodo):
+        return
+
+    mensajes = [f"línea {error.line}: {error.message}" for error in esquema.error_log]
+    raise XsdValidationError(tipo_ecf, mensajes or ["el documento no cumple el XSD"])
+
+
 def validar_ecf(xml, tipo_ecf: int) -> None:
     """Valida un e-CF firmado. Lanza `XsdValidationError` con mensajes legibles."""
     if isinstance(xml, str):
@@ -73,9 +84,36 @@ def validar_ecf(xml, tipo_ecf: int) -> None:
     except etree.XMLSyntaxError as exc:
         raise XsdValidationError(tipo_ecf, [f"XML mal formado: {exc}"]) from exc
 
-    esquema = esquema_para(tipo_ecf)
-    if esquema.validate(nodo):
-        return
+    _validar_nodo(nodo, tipo_ecf)
 
-    mensajes = [f"línea {error.line}: {error.message}" for error in esquema.error_log]
-    raise XsdValidationError(tipo_ecf, mensajes or ["el documento no cumple el XSD"])
+
+def validar_ecf_estructura(xml, tipo_ecf: int) -> None:
+    """
+    Valida estructura de un e-CF **sin firmar** (chequeo pre-firma).
+
+    El XSD exige `FechaHoraFirma` y un elemento final por `xs:any minOccurs=1`
+    (la firma). Como el builder no emite ninguno de los dos, aquí se inyectan
+    placeholders en una copia en memoria: alcanza para detectar XML inválido
+    antes de pagar el costo de firmar.
+    """
+    if isinstance(xml, str):
+        xml = xml.encode("utf-8")
+
+    parser = etree.XMLParser(**_parser_seguro)
+    try:
+        nodo = etree.fromstring(xml, parser)
+    except etree.XMLSyntaxError as exc:
+        raise XsdValidationError(tipo_ecf, [f"XML mal formado: {exc}"]) from exc
+
+    if nodo.find("FechaHoraFirma") is None:
+        fecha = datetime.now(ZoneInfo("America/Santo_Domingo")).strftime(
+            "%d-%m-%Y %H:%M:%S"
+        )
+        etree.SubElement(nodo, "FechaHoraFirma").text = fecha
+
+    nombres = [etree.QName(hijo).localname for hijo in nodo]
+    if "Signature" not in nombres:
+        etree.SubElement(nodo, "Signature")
+
+    _validar_nodo(nodo, tipo_ecf)
+

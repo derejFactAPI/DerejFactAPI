@@ -494,6 +494,13 @@ class ComprobanteDetalle(models.Model):
         default=1,
     )
     nombre_item = models.CharField(max_length=200, default="")
+    indicador_bien_servicio = models.PositiveSmallIntegerField(
+        choices=[
+            (1, "Bien"),
+            (2, "Servicio"),
+        ],
+        help_text="DGII: 1 = Bien, 2 = Servicio. Requerido en el XML.",
+    )
     unidad_medida = models.PositiveSmallIntegerField(default=1)
     cantidad = models.DecimalField(max_digits=14, decimal_places=4, default=0)
     precio_unitario_item = models.DecimalField(max_digits=14, decimal_places=4, default=0)

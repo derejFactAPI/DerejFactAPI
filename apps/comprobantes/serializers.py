@@ -12,6 +12,7 @@ class ComprobanteDetalleSerializer(serializers.ModelSerializer):
         model = ComprobanteDetalle
         fields = [
             "numero_linea", "indicador_facturacion", "nombre_item",
+            "indicador_bien_servicio",
             "cantidad", "unidad_medida", "precio_unitario_item",
             "descuento_monto", "monto_item",
         ]
