@@ -1,3 +1,7 @@
+from datetime import datetime, timedelta
+from unittest.mock import patch
+
+from django.conf import settings
 from django.contrib.auth.tokens import default_token_generator
 from django.core import mail
 from django.utils.encoding import force_bytes
@@ -170,3 +174,18 @@ class ResetPasswordTests(APITestCase):
     def test_payload_incompleto_returns_400(self):
         resp = self.client.post(self.url, {"uid": self.uid}, format="json")
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_token_expira_pasada_la_hora_prometida(self):
+        # El correo promete 1 hora: el setting debe respaldarlo.
+        self.assertEqual(settings.PASSWORD_RESET_TIMEOUT, 3600)
+
+        with patch.object(
+            default_token_generator,
+            "_now",
+            return_value=datetime.now() + timedelta(seconds=3601),
+        ):
+            resp = self.client.post(self.url, self._payload(), format="json")
+
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password(self.password_original))

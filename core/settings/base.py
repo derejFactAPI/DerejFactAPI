@@ -136,6 +136,10 @@ AUTH_PASSWORD_VALIDATORS = [
     },
 ]
 
+# Expiración del enlace de recuperación de contraseña.
+# El correo enviado al usuario promete 1 hora; el default de Django son 3 días.
+PASSWORD_RESET_TIMEOUT = env.int('PASSWORD_RESET_TIMEOUT', default=3600)
+
 
 # ─── Internacionalización ─────────────────────────────────────────────────────
 # Internationalization
