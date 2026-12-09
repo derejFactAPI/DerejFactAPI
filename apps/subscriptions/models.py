@@ -90,6 +90,13 @@ class Plan(models.Model):
             raise ValidationError({"precio_mensual": "El precio mensual es requerido para este ciclo."})
         if self.ciclo_disponible in (self.CICLO_ANUAL, self.CICLO_AMBOS) and not self.precio_anual:
             raise ValidationError({"precio_anual": "El precio anual es requerido para este ciclo."})
+        if self.tipos_ecf_permitidos is not None:
+            if not isinstance(self.tipos_ecf_permitidos, list) or not all(
+                isinstance(t, int) and not isinstance(t, bool) for t in self.tipos_ecf_permitidos
+            ):
+                raise ValidationError({
+                    "tipos_ecf_permitidos": "Debe ser una lista de códigos numéricos de tipo e-CF."
+                })
 
 
 # ─────────────────────────────────────────────
@@ -176,6 +183,16 @@ class Suscripcion(models.Model):
         fecha_limite_gracia = fecha_renovacion + timedelta(days=dias_gracia)
         return timezone.now().date() <= fecha_limite_gracia
 
+    def clean(self):
+        if self.fecha_inicio and self.fecha_renovacion and self.fecha_renovacion < self.fecha_inicio:
+            raise ValidationError({
+                "fecha_renovacion": "La fecha de renovación no puede ser anterior a la fecha de inicio."
+            })
+        if self.fecha_corte is not None and not (1 <= self.fecha_corte <= 28):
+            raise ValidationError({
+                "fecha_corte": "El día de corte debe estar entre 1 y 28."
+            })
+
 
 # ─────────────────────────────────────────────
 # Paquete de Comprobantes
@@ -253,26 +270,57 @@ class PaqueteComprobantes(models.Model):
         return max(0, self.total_comprobantes - self.comprobantes_usados)
 
     @property
+    def esta_vencido(self) -> bool:
+        if not self.fecha_vencimiento or timezone.now() <= self.fecha_vencimiento:
+            return False
+        dias_gracia = 0
+        if self.suscripcion_id is not None and self.suscripcion.plan_id is not None:
+            dias_gracia = getattr(self.suscripcion.plan, "dias_gracia", 0) or 0
+        if dias_gracia > 0:
+            fecha_limite = self.fecha_vencimiento + timedelta(days=dias_gracia)
+            return timezone.now() > fecha_limite
+        return True
+
+    @property
     def disponible(self):
         if self.estado != self.ESTADO_ACTIVO:
             return False
-        
-        if self.fecha_vencimiento and timezone.now() > self.fecha_vencimiento:
-            dias_gracia = 0
-            if self.suscripcion:
-                dias_gracia = getattr(self.suscripcion.plan, 'dias_gracia', 0) or 0
-                if dias_gracia > 0:
-                    fecha_limite = self.fecha_vencimiento + timedelta(days=dias_gracia)
-                    if timezone.now() > fecha_limite:
-                        return False
-                else:
-                    return False
-            else:
+
+        if self.suscripcion_id is not None:
+            if self.suscripcion.empresa_id != self.empresa_id:
                 return False
-        
+            if not self.suscripcion.esta_activa:
+                return False
+
+        if self.esta_vencido:
+            return False
+
         return self.comprobantes_restantes > 0
 
+    def _validar_integridad(self):
+        errores = {}
+        if (
+            self.comprobantes_usados is not None
+            and self.total_comprobantes is not None
+            and self.comprobantes_usados > self.total_comprobantes
+        ):
+            errores["comprobantes_usados"] = (
+                "Los comprobantes usados no pueden superar el total del paquete."
+            )
+        if (
+            self.suscripcion_id is not None
+            and self.empresa_id is not None
+            and self.suscripcion.empresa_id != self.empresa_id
+        ):
+            errores["suscripcion"] = (
+                "La suscripción seleccionada no pertenece a la empresa del paquete."
+            )
+        if errores:
+            raise ValidationError(errores)
+
     def clean(self):
+        self._validar_integridad()
+
         if self.plan and self.total_comprobantes > self.plan.limite_comprobantes:
             raise ValidationError({
                 "total_comprobantes": (
@@ -304,39 +352,89 @@ class PaqueteComprobantes(models.Model):
                         )
                     })
 
+    def save(self, *args, **kwargs):
+        if not kwargs.get("update_fields"):
+            self._validar_integridad()
+        super().save(*args, **kwargs)
+
     def consumir_comprobante(self) -> bool:
         """
         Consume 1 comprobante de este paquete de forma atómica.
 
         RACE CONDITION RESUELTO:
-        - El SELECT FOR UPDATE ocurre AQUÍ, no delegado al servicio.
-        - Usar siempre dentro de un atomic() block.
-        - Retorna True si consumió, False si el paquete está agotado/vencido.
-
-        Uso correcto:
-            with transaction.atomic():
-                paquete = PaqueteComprobantes.objects.select_for_update().get(id=paquete_id)
-                if not paquete.consumir_comprobante():
-                    raise InsufficientQuotaError(...)
+        - Usar dentro de un bloque transaction.atomic() con select_for_update().
+        - Además ejecuta un UPDATE condicional atómico (comprobantes_usados < total_comprobantes)
+          para evitar sobreconsumo incluso bajo concurrencia.
+        - Retorna True si consumió, False si el paquete está agotado, vencido o su suscripción no está vigente.
         """
         if not self.disponible:
             return False
 
-        self.comprobantes_usados += 1
+        if not self.pk:
+            self.comprobantes_usados += 1
+            if self.comprobantes_restantes == 0:
+                self.estado = self.ESTADO_AGOTADO
+            self.save()
+            return True
 
-        if self.comprobantes_restantes == 0:
-            self.estado = self.ESTADO_AGOTADO
+        filas = PaqueteComprobantes.objects.filter(
+            pk=self.pk,
+            estado=self.ESTADO_ACTIVO,
+            comprobantes_usados__lt=models.F("total_comprobantes"),
+        ).update(
+            comprobantes_usados=models.F("comprobantes_usados") + 1,
+            estado=models.Case(
+                models.When(
+                    comprobantes_usados__gte=models.F("total_comprobantes") - 1,
+                    then=models.Value(self.ESTADO_AGOTADO),
+                ),
+                default=models.F("estado"),
+                output_field=models.CharField(),
+            ),
+        )
+        if filas == 0:
+            self.refresh_from_db(fields=["comprobantes_usados", "estado"])
+            return False
 
-        self.save(update_fields=["comprobantes_usados", "estado"])
+        self.refresh_from_db(fields=["comprobantes_usados", "estado"])
         return True
 
-    def revertir_consumo(self):
+    def revertir_consumo(self) -> bool:
         """
-        Revierte un consumo (por ejemplo si el comprobante fue RECHAZADO por la DGII).
-        También atómico — llamar dentro de transaction.atomic() con select_for_update().
+        Revierte un consumo de forma atómica.
+        Retorna True si se revirtió una unidad, False si no había consumos previos.
         """
-        if self.comprobantes_usados > 0:
-            self.comprobantes_usados -= 1
-            if self.estado == self.ESTADO_AGOTADO:
-                self.estado = self.ESTADO_ACTIVO
-            self.save(update_fields=["comprobantes_usados", "estado"])
+        if not self.pk:
+            if self.comprobantes_usados > 0:
+                self.comprobantes_usados -= 1
+                if self.estado == self.ESTADO_AGOTADO:
+                    self.estado = (
+                        self.ESTADO_VENCIDO if self.esta_vencido else self.ESTADO_ACTIVO
+                    )
+                self.save()
+                return True
+            return False
+
+        nuevo_estado_si_restaurado = (
+            self.ESTADO_VENCIDO if self.esta_vencido else self.ESTADO_ACTIVO
+        )
+        filas = PaqueteComprobantes.objects.filter(
+            pk=self.pk,
+            comprobantes_usados__gt=0,
+        ).update(
+            comprobantes_usados=models.F("comprobantes_usados") - 1,
+            estado=models.Case(
+                models.When(
+                    estado=self.ESTADO_AGOTADO,
+                    then=models.Value(nuevo_estado_si_restaurado),
+                ),
+                default=models.F("estado"),
+                output_field=models.CharField(),
+            ),
+        )
+        if filas == 0:
+            self.refresh_from_db(fields=["comprobantes_usados", "estado"])
+            return False
+
+        self.refresh_from_db(fields=["comprobantes_usados", "estado"])
+        return True
