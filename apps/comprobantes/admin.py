@@ -19,7 +19,7 @@ class ComprobanteAdmin(admin.ModelAdmin):
     search_fields = ['encf', 'empresa__rnc', 'rnc_comprador']
     readonly_fields = [
         'id', 'encf', 'rnc_emisor', 'codigo_seguridad_dgii',
-        'track_id_dgii', 'xml_hash', 'subtotal', 'descuento',
+        'fecha_hora_firma', 'track_id_dgii', 'xml_hash', 'subtotal', 'descuento',
         'creado_at', 'actualizado_at',
     ]
     fieldsets = (
@@ -41,7 +41,7 @@ class ComprobanteAdmin(admin.ModelAdmin):
         }),
         ('DGII', {
             'fields': ('track_id_dgii', 'codigo_seguridad_dgii',
-                       'xml_path', 'xml_hash', 'xml_version'),
+                       'fecha_hora_firma', 'xml_path', 'xml_hash', 'xml_version'),
         }),
         ('Metadata', {
             'fields': ('idempotency_key', 'paquete', 'certificado_usado',

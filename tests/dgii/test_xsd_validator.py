@@ -209,7 +209,7 @@ def test_gate_bloquea_envio_si_xml_invalido(
     invalido = _mutar(_fixture(31), b"<ECF>", b'<ECF xmlns="http://dgii.gov.do/ecf">')
 
     with patch("dgii.services.build_ecf_xml", return_value=invalido), patch(
-        "dgii.services.sign_xml", side_effect=lambda xml, path, pin: xml
+        "dgii.services.sign_xml", side_effect=lambda xml, *args, **kwargs: xml
     ), patch("dgii.services.DgiiClient") as cliente, patch(
         "dgii.services._save_xml"
     ) as guardar:
@@ -228,7 +228,7 @@ def test_gate_permite_envio_si_xml_valido(
     valido = _fixture(31)
 
     with patch("dgii.services.build_ecf_xml", return_value=valido), patch(
-        "dgii.services.sign_xml", side_effect=lambda xml, path, pin: xml
+        "dgii.services.sign_xml", side_effect=lambda xml, *args, **kwargs: xml
     ), patch("dgii.services.DgiiClient") as cliente:
         cliente.return_value.timeout = 20
         cliente.return_value.enviar_ecf.return_value = {"track_id": "TRACK-1", "estado": None}

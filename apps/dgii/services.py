@@ -2,9 +2,11 @@
 """
 Servicios de integracion con DGII y manejo de contingencia.
 """
+import hashlib
 import logging
 from datetime import datetime, timezone
 from decimal import Decimal
+from pathlib import Path
 
 from django.conf import settings
 from django.db import transaction
@@ -15,7 +17,14 @@ from sequences.services import obtener_proximo_encf
 
 from dgii.utils.dgii_client import DgiiClient, DgiiClientError
 from dgii.utils.xml_builder import build_ecf_xml
-from dgii.utils.xml_signer import sign_xml
+from dgii.utils.xml_signer import (
+    XmlSigningError,
+    cargar_pkcs12_memoria,
+    extraer_certificado_der,
+    extraer_codigo_seguridad,
+    normalizar_fecha_hora_firma,
+    sign_xml,
+)
 from dgii.utils.xsd_validator import validar_ecf, validar_ecf_estructura
 
 logger = logging.getLogger(__name__)
@@ -70,23 +79,46 @@ def _get_certificado_activo(empresa: Empresa):
     return cert
 
 
-def _cert_path_for_empresa(empresa: Empresa) -> str:
-    """
-    Obtiene la ruta del archivo .p12 desde CertificadoDigital.
-    """
-    cert = _get_certificado_activo(empresa)
-    return cert.archivo.path
+def _cargar_p12_bytes(cert) -> bytes:
+    """Lee el archivo .p12 en memoria sin escribir ni exponer rutas locales."""
+    with cert.archivo.open("rb") as handle:
+        return handle.read()
 
 
-def _get_cert_pin(empresa: Empresa) -> str:
+def _get_cert_pin(empresa: Empresa, *, cert=None) -> str:
     """
     Obtiene el PIN del certificado descifrándolo desde CertificadoDigital.
     El PIN se descifra en memoria con Fernet y se descarta tras usarlo.
     """
     from empresas.crypto import descifrar
 
-    cert = _get_certificado_activo(empresa)
+    cert = cert or _get_certificado_activo(empresa)
     return descifrar(cert.pin_cifrado)
+
+
+def _leer_xml_guardado_si_existe(comprobante: Comprobante) -> bytes | None:
+    """
+    Si el comprobante ya tiene un XML firmado guardado, verifica su SHA-256
+    contra `xml_hash` y devuelve exactamente esos bytes para reutilizarlos sin re-firmar.
+    """
+    if not comprobante.xml_path:
+        return None
+    if not comprobante.xml_hash:
+        raise ValueError(
+            "El comprobante tiene xml_path sin xml_hash registrado; integridad no verificable."
+        )
+    ruta = Path(comprobante.xml_path)
+    if not ruta.is_file():
+        raise ValueError(
+            "El XML firmado guardado no se encuentra en almacenamiento."
+        )
+    xml_bytes = ruta.read_bytes()
+    hash_actual = hashlib.sha256(xml_bytes).hexdigest()
+    if hash_actual != comprobante.xml_hash:
+        raise ValueError(
+            "El hash SHA-256 del XML firmado guardado no coincide con xml_hash."
+        )
+    return xml_bytes
 
 
 def _xml_path_for_comprobante(comprobante: Comprobante) -> str:
@@ -99,7 +131,6 @@ def _xml_path_for_comprobante(comprobante: Comprobante) -> str:
 
 
 def _save_xml(xml_bytes: bytes, path: str) -> str:
-    import hashlib
     import os
 
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -108,14 +139,49 @@ def _save_xml(xml_bytes: bytes, path: str) -> str:
     return hashlib.sha256(xml_bytes).hexdigest()
 
 
+def _extraer_codigo_seguridad_si_presente(xml_firmado: bytes) -> str:
+    """Extrae CodigoSeguridad si hay <ds:SignatureValue>; permite mocks con <Signature/> vacío."""
+    from lxml import etree
+    from dgii.utils.xml_signer import DS_NS
+
+    root = etree.fromstring(xml_firmado)
+    sv = root.find(f".//{{{DS_NS}}}SignatureValue")
+    if sv is None or not sv.text or not sv.text.strip():
+        return ""
+    return extraer_codigo_seguridad(sv.text)
+
+
+def _verificar_certificado_embebido_coincide(
+    xml_firmado: bytes, p12_bytes: bytes, cert_pin: str
+) -> None:
+    """Comprueba que el X.509 embebido en el XML firmado coincide con el .p12 elegido."""
+    from cryptography.hazmat.primitives import serialization
+
+    der_embebido = extraer_certificado_der(xml_firmado)
+    if der_embebido is None:
+        return
+    _, cert_esperado = cargar_pkcs12_memoria(p12_bytes, cert_pin)
+    der_esperado = cert_esperado.public_bytes(serialization.Encoding.DER)
+    if der_embebido != der_esperado:
+        raise XmlSigningError(
+            "El certificado embebido en el XML firmado no corresponde al certificado activo seleccionado."
+        )
+
+
 def _preparar_envio(comprobante: Comprobante) -> bytes:
     """
     Build + gate pre-firma + firma + gate XSD + guardado del XML.
 
-    No cambia estados: devuelve el XML firmado y persiste xml_path/xml_hash.
-    El paso a ENVIADO lo hace emitir_ecf() bajo lock, justo antes del HTTP.
+    Si el XML firmado ya estaba guardado (reintento), reutiliza esos bytes tras
+    verificar `xml_hash` sin volver a firmar.
+    No cambia estados: devuelve el XML firmado y persiste xml_path/xml_hash/fecha_hora_firma/
+    codigo_seguridad_dgii/certificado_usado. El paso a ENVIADO lo hace emitir_ecf() bajo lock.
     """
     validar_reglas_de_envio(comprobante)
+
+    xml_reutilizado = _leer_xml_guardado_si_existe(comprobante)
+    if xml_reutilizado is not None:
+        return xml_reutilizado
 
     detalles = list(comprobante.detalles.all())
     xml_bytes = build_ecf_xml(comprobante, detalles)
@@ -124,9 +190,19 @@ def _preparar_envio(comprobante: Comprobante) -> bytes:
     # y evita gastar el certificado en un documento que la DGII rechazaría por estructura.
     validar_ecf_estructura(xml_bytes, comprobante.tipo_ecf)
 
-    cert_path = _cert_path_for_empresa(comprobante.empresa)
-    cert_pin = _get_cert_pin(comprobante.empresa)
-    xml_firmado = sign_xml(xml_bytes, cert_path, cert_pin)
+    cert = _get_certificado_activo(comprobante.empresa)
+    p12_bytes = _cargar_p12_bytes(cert)
+    cert_pin = _get_cert_pin(comprobante.empresa, cert=cert)
+    fecha_firma = normalizar_fecha_hora_firma()
+    xml_firmado = sign_xml(
+        xml_bytes,
+        p12_bytes,
+        cert_pin,
+        fecha_hora_firma=fecha_firma,
+    )
+
+    _verificar_certificado_embebido_coincide(xml_firmado, p12_bytes, cert_pin)
+    codigo_seguridad = _extraer_codigo_seguridad_si_presente(xml_firmado)
 
     # Gate F2: el XSD de DGII exige la firma (xs:any minOccurs=1), así que se valida el
     # XML ya firmado, que es el artefacto exacto que se envía. Un XML inválido no se
@@ -141,7 +217,20 @@ def _preparar_envio(comprobante: Comprobante) -> bytes:
         c.xml_path = xml_path
         c.xml_hash = xml_hash
         c.xml_version = "1.0"
-        c.save(update_fields=["xml_path", "xml_hash", "xml_version", "actualizado_at"])
+        c.fecha_hora_firma = fecha_firma
+        c.codigo_seguridad_dgii = codigo_seguridad
+        c.certificado_usado = cert
+        c.save(
+            update_fields=[
+                "xml_path",
+                "xml_hash",
+                "xml_version",
+                "fecha_hora_firma",
+                "codigo_seguridad_dgii",
+                "certificado_usado",
+                "actualizado_at",
+            ]
+        )
 
     return xml_firmado
 

@@ -166,6 +166,11 @@ class Comprobante(models.Model):
     celery_task_id = models.CharField(max_length=255, blank=True)
     track_id_dgii = models.CharField(max_length=255, blank=True)
     codigo_seguridad_dgii = models.CharField(max_length=255, blank=True)
+    fecha_hora_firma = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="Fecha y hora exacta inyectada en <FechaHoraFirma> al firmar el e-CF.",
+    )
     mensajes_dgii = models.JSONField(
         default=list,
         blank=True,

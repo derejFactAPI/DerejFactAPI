@@ -107,7 +107,7 @@
   - [x] F1.8 Suite verde al cierre del commit E34 (261 passed, 1 skipped)
   - [x] F1.9 Estados de envío: preparar antes de `ENVIADO`, guardas de doble envío e
         `INCIERTO`, timeout → `INCIERTO` (commit final F1)
-- [ ] F3 Firma en perfil DGII
+- [x] F3 Firma en perfil DGII (`docs/feature/003-firma-perfil-dgii.md`)
 - [ ] F4 Autenticación (Semilla → ValidarSemilla)
 - [ ] F5 Recepción y consulta
 - [ ] F6 Cierre (QR/timbre, hardening de certificados)
@@ -176,6 +176,24 @@
 > rama.** Búsqueda hecha el 2026-12-08: ningún código ni test del repo hace `.delete()`
 > directo sobre `ComprobanteDetalle` (los `.delete()` existentes son de `Comprobante`,
 > `AuditLog` y un endpoint de clientes).
+>
+> **⚠️ CONDICIÓN PREVIA PARA PRODUCCIÓN — Consumo de cuota del PR #2 (deuda para F5):**
+> `ComprobantesService.create_comprobante()` (`apps/comprobantes/services.py`) descuenta
+> el `PaqueteComprobantes` **al crear** el comprobante en BD (y sin usar `consumir_cuota()`),
+> en lugar de descontar al enviar a la DGII. **Ningún cliente real debe emitir** hasta
+> resolver esta deuda en **F5**: `consumir_cuota()` debe ejecutarse únicamente cuando el
+> e-CF realmente se envió a la DGII (coherente con el flujo `preparar → ENVIADO → HTTP`),
+> y los rechazos ocasionados por error nuestro deben revertirse/devolverse con
+> `revertir_consumo_cuota()`.
+>
+> **Riesgos y notas F3 (firma en perfil DGII):**
+> - **Sandbox TesteCF:** verificar aceptación real del prefijo `ds:` (`ns="ds"`) y de XML
+>   UTF-8 sin BOM.
+> - **Hardening F6:** el firmador admite certificados autofirmados para pruebas; en F6 deben
+>   permitirse solo en modo simulado.
+> - **Verificación independiente:** `lxml` C14N y `xmlsec` comparten `libxml2` (mientras
+>   `cryptography` verifica RSA-SHA256/SHA-256 con OpenSSL). `signxml` no está instalado
+>   en `venv_linux` y queda anotado como dependencia opcional de desarrollo.
 
 ### Fase 3 — Deuda Técnica
 - ✅ 3.1 `CleanModelSerializer` con `partial=True`
@@ -247,3 +265,6 @@ Estas discrepancias quedan documentadas en `docs/studio.md` (§13 y §14) como d
 | 2026-12-08 | DGII e-CF | F1 (commit E32) | Builder E32 (sin `FechaVencimientoSecuencia`, `Comprador` opcional) + bloqueo de envío E32 bajo RD$250,000 antes de firmar/estados/DGII. 8 tests nuevos; suite 248 passed, 1 skipped. Riesgo `<Comprador/>` vacío a verificar en sandbox |
 | 2026-12-08 | DGII e-CF | F1 (commit E34) | Builder E34 con `IndicadorNotaCredito` (≤30 días = 0, ≥31 = 1, fecha RD) e `InformacionReferencia` desde la FK; serializer exige referencia de la misma empresa y `codigo_modificacion` 1–5. 13 tests nuevos; suite 261 passed, 1 skipped |
 | 2026-12-08 | DGII e-CF | F1 (commit final) | Preparación antes de `ENVIADO` bajo lock; guardas de doble envío y `INCIERTO`; `ENVIADO→ERROR_RED/INCIERTO`; timeout→`INCIERTO`; fallo de preparación deja evento y `ultimo_error`; reintento ya no adelanta `ENVIADO`; fix `DGIILog.save()` en creación. 10 tests nuevos; suite 271 passed, 1 skipped |
+| 2026-12-08 | DGII e-CF | PR #2 + #3 en `development` | Integrado PR #2 (seguridad API Keys y suscripciones) y PR #3 (F1+F2 completas) en `development` (`e525730`). Nuevo baseline en WSL (`venv_linux`): **292 passed, 1 skipped**, `makemigrations --check` limpio. Se registra deuda de consumo del PR #2 para F5 |
+| 2026-12-08 | DGII e-CF | F3 (docs) | Creado `docs/feature/003-firma-perfil-dgii.md` en rama `feat/dgii-f3-firma-xml` |
+| 2026-12-08 | DGII e-CF | F3 (cierre) | Firma XMLDSig en perfil DGII (`C14N` inclusivo, `URI=""`, `RSA-SHA256`, `ns="ds"`, XML compacto), `Comprobante.fecha_hora_firma` + migración `0012`, `.p12` y PIN solo en memoria, validación RSA >= 2048 y vigencia X.509, correspondencia X.509 embebido vs `certificado_usado`, `CodigoSeguridad` base64 estándar, reutilización en reintentos verificando `xml_hash`, verificación independiente (`lxml` C14N + `cryptography`), tests con autofirmados en memoria y reactivación E31/E32/E34. Suite: **306 passed** (0 skipped); `makemigrations --check` limpio |
