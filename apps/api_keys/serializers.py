@@ -63,18 +63,52 @@ class ApiKeyWriteSerializer(CleanModelSerializer):
             "activa",
         ]
 
+    def validate_empresa(self, value):
+        if self.instance is not None and value != self.instance.empresa:
+            raise serializers.ValidationError(
+                "No se puede cambiar la empresa de una API Key existente."
+            )
+        if self.instance is None and (not value.activa or value.deleted_at is not None):
+            raise serializers.ValidationError(
+                "No se puede crear una API Key para una empresa inactiva."
+            )
+        return value
+
     def validate_scopes(self, value):
         if value is None:
-            return value
+            return []
         if not isinstance(value, list):
             raise serializers.ValidationError(
                 "Los scopes deben ser una lista.")
-        invalidos = [s for s in value if s not in ApiKey.SCOPES_VALIDOS]
+        invalidos = [
+            str(s) for s in value
+            if not isinstance(s, str) or s not in ApiKey.SCOPES_VALIDOS
+        ]
         if invalidos:
             raise serializers.ValidationError(
                 f"Scopes inválidos: {', '.join(invalidos)}."
             )
+        return list(dict.fromkeys(value))
+
+    def validate_allowed_ips(self, value):
+        if value is None:
+            return []
+        if not isinstance(value, list):
+            raise serializers.ValidationError(
+                "Las IPs permitidas deben ser una lista."
+            )
         return value
+
+    def validate(self, attrs):
+        if (
+            self.instance is not None
+            and self.instance.revocado_at is not None
+            and attrs.get("activa") is True
+        ):
+            raise serializers.ValidationError(
+                {"activa": "No se puede reactivar una API Key revocada."}
+            )
+        return super().validate(attrs)
 
     def create(self, validated_data):
         request = self.context.get("request")
@@ -95,6 +129,8 @@ class ApiKeyWriteSerializer(CleanModelSerializer):
             )
         except DjangoValidationError as exc:
             raise serializers.ValidationError(exc.message_dict)
+        except ValueError as exc:
+            raise serializers.ValidationError({"non_field_errors": [str(exc)]})
         # Guardar el token en memoria para retornarlo solo en la respuesta de creacion
         instancia._token_completo = token
         return instancia

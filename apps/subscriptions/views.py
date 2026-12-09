@@ -36,14 +36,14 @@ class SuscripcionViewSet(viewsets.ModelViewSet):
         user = self.request.user
 
         if getattr(user, "rol", None) == Usuario.ROL_SUPERADMIN:
-            return qs
+            return qs.order_by("-creado_at")
 
         if getattr(user, "rol", None) == Usuario.ROL_ADMIN_EMPRESA:
-            return qs.filter(empresa=user.empresa)
+            return qs.filter(empresa=user.empresa).order_by("-creado_at")
 
         # Acceso por API key (user es Empresa)
         if hasattr(user, "rnc"):
-            return qs.filter(empresa=user)
+            return qs.filter(empresa=user).order_by("-creado_at")
 
         return qs.none()
 
@@ -63,13 +63,13 @@ class PaqueteComprobantesViewSet(viewsets.ModelViewSet):
         user = self.request.user
 
         if getattr(user, "rol", None) == Usuario.ROL_SUPERADMIN:
-            return qs
+            return qs.order_by("-creado_at")
 
         if getattr(user, "rol", None) == Usuario.ROL_ADMIN_EMPRESA:
-            return qs.filter(empresa=user.empresa)
+            return qs.filter(empresa=user.empresa).order_by("-creado_at")
 
         # Acceso por API key (user es Empresa)
         if hasattr(user, "rnc"):
-            return qs.filter(empresa=user)
+            return qs.filter(empresa=user).order_by("-creado_at")
 
         return qs.none()

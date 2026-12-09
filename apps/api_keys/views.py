@@ -1,8 +1,10 @@
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import models, transaction
+from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 from rest_framework import viewsets, permissions, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
-from django.utils import timezone
-from django.db import models
 
 from users.permissions import IsSuperAdmin
 from .models import ApiKey
@@ -75,7 +77,7 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
 
     def destroy(self, request, *args, **kwargs):
         instancia = self.get_object()
-        motivo = request.data.get("motivo", "Revocada desde API")
+        motivo = str(request.data.get("motivo") or "Revocada desde API")[:255]
         if instancia.activa:
             instancia.revocar(revocado_por=request.user, motivo=motivo)
         return Response(status=status.HTTP_204_NO_CONTENT)
@@ -83,7 +85,7 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=["post"], url_path="revocar")
     def revocar(self, request, pk=None):
         instancia = self.get_object()
-        motivo = request.data.get("motivo", "Revocada desde API")
+        motivo = str(request.data.get("motivo") or "Revocada desde API")[:255]
         if instancia.activa:
             instancia.revocar(revocado_por=request.user, motivo=motivo)
         data = ApiKeyReadSerializer(
@@ -94,22 +96,41 @@ class ApiKeyViewSet(viewsets.ModelViewSet):
     def rotar(self, request, pk=None):
         instancia = self.get_object()
         nombre = request.data.get("nombre") or f"{instancia.nombre} (rotada)"
-        expira_at = request.data.get("expira_at", instancia.expira_at)
+        expira_at_raw = request.data.get("expira_at", instancia.expira_at)
+        if isinstance(expira_at_raw, str):
+            expira_at = parse_datetime(expira_at_raw)
+            if expira_at is None:
+                return Response(
+                    {"expira_at": ["Formato de fecha/hora inválido (ISO 8601 esperado)."]},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if timezone.is_naive(expira_at):
+                expira_at = timezone.make_aware(expira_at, timezone.get_current_timezone())
+        else:
+            expira_at = expira_at_raw
 
-        nueva_key, token = ApiKey.crear(
-            empresa=instancia.empresa,
-            nombre=nombre,
-            creado_por=request.user,
-            scopes=instancia.scopes,
-            allowed_ips=instancia.allowed_ips,
-            rate_limit_cantidad=instancia.rate_limit_cantidad,
-            rate_limit_ventana=instancia.rate_limit_ventana,
-            expira_at=expira_at,
-        )
+        try:
+            with transaction.atomic():
+                if instancia.activa:
+                    instancia.revocar(
+                        revocado_por=request.user,
+                        motivo="Rotada desde API",
+                    )
 
-        if instancia.activa:
-            instancia.revocar(revocado_por=request.user,
-                              motivo="Rotada desde API")
+                nueva_key, token = ApiKey.crear(
+                    empresa=instancia.empresa,
+                    nombre=nombre,
+                    creado_por=request.user,
+                    scopes=instancia.scopes,
+                    allowed_ips=instancia.allowed_ips,
+                    rate_limit_cantidad=instancia.rate_limit_cantidad,
+                    rate_limit_ventana=instancia.rate_limit_ventana,
+                    expira_at=expira_at,
+                )
+        except DjangoValidationError as exc:
+            return Response(exc.message_dict, status=status.HTTP_400_BAD_REQUEST)
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
         data = ApiKeyReadSerializer(
             nueva_key, context=self.get_serializer_context()).data

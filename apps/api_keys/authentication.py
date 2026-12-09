@@ -1,3 +1,4 @@
+import ipaddress
 import re
 
 from rest_framework.authentication import BaseAuthentication
@@ -5,6 +6,7 @@ from rest_framework.exceptions import AuthenticationFailed, PermissionDenied
 from .models import ApiKey
 
 SCOPE_PATTERNS = [
+
     # Comprobantes CRUD y acciones
     (re.compile(r"^POST /api/v1/comprobantes/$"), "comprobantes:crear"),
     (re.compile(r"^GET /api/v1/comprobantes/(?:[^/]+/)?$"), "comprobantes:consultar"),
@@ -22,40 +24,60 @@ SCOPE_PATTERNS = [
     # Secuencias / secuenciales
     (re.compile(r"^GET /api/v1/secuenciales/"), "secuenciales:consultar"),
     (re.compile(r"^POST /api/v1/secuencias/$"), "empresa:onboarding"),
+
 ]
+
+PREFIXES_PROTEGIDOS_POR_SCOPE = (
+    "/api/v1/comprobantes/",
+)
 
 
 class ApiKeyAuthentication(BaseAuthentication):
+    def authenticate_header(self, request):
+        return "Api-Key"
+
     def authenticate(self, request):
-        auth_header = request.META.get('HTTP_AUTHORIZATION', '')
-        if not auth_header.startswith('Api-Key '):
+        auth_header = request.META.get("HTTP_AUTHORIZATION", "")
+        if not auth_header.startswith("Api-Key "):
             return None  # No es este tipo de auth, dejar pasar a otro backend
 
-        token = auth_header[8:]
+        token = auth_header[8:].strip()
+        if not token:
+            raise AuthenticationFailed("API Key inválida, revocada o expirada.")
+
         api_key = ApiKey.verificar(token)
-
         if not api_key:
-            raise AuthenticationFailed('API Key inválida, revocada o expirada.')
-
-        if not api_key.empresa.activa:
-            raise AuthenticationFailed('La empresa asociada a esta API Key está inactiva.')
+            raise AuthenticationFailed("API Key inválida, revocada o expirada.")
 
         # Verificar IP si hay restricción
-        ip = (
-            request.META.get('HTTP_X_FORWARDED_FOR', '').split(',')[0].strip()
-            or request.META.get('REMOTE_ADDR', '')
-        )
+        ip = self._extraer_ip(request)
         if not api_key.ip_permitida(ip):
-            raise AuthenticationFailed(f'IP {ip} no autorizada para esta API Key.')
+            raise PermissionDenied("IP no autorizada para esta API Key.")
 
         # Validar scope
         self._validar_scope(api_key, request)
 
-        # Registrar uso (sin bloquear el request)
+        # Registrar uso
         api_key.registrar_uso(ip)
 
         # DRF espera (user, auth) — usamos la empresa como "user" para las vistas API
         return (api_key.empresa, api_key)
+
+    def _extraer_ip(self, request) -> str:
+        forwarded_for = request.META.get("HTTP_X_FORWARDED_FOR", "")
+        candidatos = []
+        if forwarded_for:
+            candidatos.append(forwarded_for.split(",")[0].strip())
+        remote_addr = request.META.get("REMOTE_ADDR", "").strip()
+        if remote_addr:
+            candidatos.append(remote_addr)
+
+        for candidato in candidatos:
+            try:
+                return str(ipaddress.ip_address(candidato))
+            except ValueError:
+                continue
+        return ""
 
     def _validar_scope(self, api_key, request):
         ruta = f"{request.method} {request.path}"
@@ -71,4 +93,5 @@ class ApiKeyAuthentication(BaseAuthentication):
         if not api_key.tiene_scope(scope_requerido):
             raise PermissionDenied(
                 f"Scope '{scope_requerido}' requerido para este endpoint."
+
             )
