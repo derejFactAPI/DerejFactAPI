@@ -35,6 +35,59 @@ class ComprobanteDetalleSerializer(serializers.ModelSerializer):
         return attrs
 
 
+class ComprobanteReadSerializer(serializers.ModelSerializer):
+    detalles = ComprobanteDetalleSerializer(many=True, read_only=True)
+
+    class Meta:
+        model = Comprobante
+        fields = [
+            "id", "empresa", "tipo_ecf", "encf", "rnc_emisor",
+            "rnc_comprador", "cedula_comprador", "razon_social_comprador",
+            "direccion_comprador", "fecha_emision", "fecha_vencimiento_pago",
+            "condicion_pago", "monto_gravado", "monto_exento", "monto_itbis",
+            "monto_impuesto_adicional", "monto_total", "monto_avance_pago",
+            "saldo_anterior", "valor_pagar", "indicador_monto_gravado",
+            "estado", "estado_dgii", "track_id_dgii", "codigo_seguridad_dgii",
+            "impresion_url", "qr_data", "ncf_modificado", "codigo_modificacion",
+            "razon_modificacion", "subtotal", "descuento", "observaciones",
+            "intentos_envio", "creado_at", "actualizado_at", "detalles",
+        ]
+        read_only_fields = fields
+
+
+class ComprobanteUpdateSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Comprobante
+        fields = [
+            "rnc_comprador", "cedula_comprador", "razon_social_comprador",
+            "direccion_comprador", "fecha_vencimiento_pago", "condicion_pago",
+            "observaciones", "ncf_modificado", "codigo_modificacion",
+            "razon_modificacion", "cliente", "comprobante_referencia",
+        ]
+
+    def validate(self, attrs):
+        request = self.context.get("request")
+        empresa = None
+        if request is not None:
+            user = getattr(request, "user", None)
+            if hasattr(user, "rnc"):
+                empresa = user
+            else:
+                empresa = getattr(user, "empresa", None)
+        if empresa is not None:
+            cliente = attrs.get("cliente")
+            if cliente is not None and cliente.empresa_id != empresa.pk:
+                raise serializers.ValidationError(
+                    {"cliente": "El cliente no pertenece a esta empresa."}
+                )
+            referencia = attrs.get("comprobante_referencia")
+            if referencia is not None and referencia.empresa_id != empresa.pk:
+                raise serializers.ValidationError(
+                    {"comprobante_referencia": "El comprobante de referencia no pertenece a esta empresa."}
+                )
+        return attrs
+
+
 class ComprobanteCreateSerializer(serializers.ModelSerializer):
     detalles = ComprobanteDetalleSerializer(many=True, write_only=True)
     emitir_inmediatamente = serializers.BooleanField(default=True, write_only=True)
@@ -43,13 +96,32 @@ class ComprobanteCreateSerializer(serializers.ModelSerializer):
         model = Comprobante
         fields = "__all__"
         read_only_fields = [
-            "id", "encf", "estado", "estado_dgii", "celery_task_id",
+            "id", "empresa", "paquete", "rnc_emisor", "encf",
+            "estado", "estado_dgii", "celery_task_id",
             "creado_at", "actualizado_at",
-            "codigo_seguridad_dgii", "xml_path",
+            "codigo_seguridad_dgii", "xml_path", "xml_hash", "xml_version",
             "valor_pagar", "track_id_dgii", "idempotency_key",
+            "certificado_usado", "intentos_envio", "ultimo_error",
+            "impresion_url", "qr_data",
         ]
 
     def validate(self, attrs):
+        request = self.context.get("request")
+        if request is not None:
+            user = getattr(request, "user", None)
+            empresa = user if hasattr(user, "rnc") else getattr(user, "empresa", None)
+            if empresa is not None:
+                cliente = attrs.get("cliente")
+                if cliente is not None and cliente.empresa_id != empresa.pk:
+                    raise serializers.ValidationError(
+                        {"cliente": "El cliente no pertenece a esta empresa."}
+                    )
+                referencia = attrs.get("comprobante_referencia")
+                if referencia is not None and referencia.empresa_id != empresa.pk:
+                    raise serializers.ValidationError(
+                        {"comprobante_referencia": "El comprobante de referencia no pertenece a esta empresa."}
+                    )
+
         detalles = attrs.get("detalles", [])
         tipo = attrs.get("tipo_ecf")
         monto = attrs.get("monto_total", Decimal("0"))
