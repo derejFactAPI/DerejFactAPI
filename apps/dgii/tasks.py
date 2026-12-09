@@ -23,6 +23,11 @@ def reintentar_envio_ecf(self, comprobante_id):
 def reintentar_contingencia():
     from comprobantes.models import Comprobante
 
-    comprobantes = Comprobante.objects.filter(estado="CONTINGENCIA")
+    comprobantes = (
+        Comprobante.objects
+        .filter(estado="CONTINGENCIA")
+        # INCIERTO solo se resuelve consultando; nunca por reenvío automático.
+        .exclude(estado_dgii=Comprobante.ESTADO_DGII_INCIERTO)
+    )
     for c in comprobantes:
-        reintentar_envio_ecf.delay(c.id)
+        reintentar_envio_ecf.delay(str(c.id))

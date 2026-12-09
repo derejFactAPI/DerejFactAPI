@@ -1,5 +1,5 @@
 """F1 — Builder de e-CF alineado al XSD oficial. Commit E31 (y compartido)."""
-from datetime import datetime, timezone as dt_timezone
+from datetime import datetime, timedelta, timezone as dt_timezone
 from decimal import Decimal
 from unittest.mock import patch
 
@@ -243,6 +243,93 @@ class TestBloqueoE32MenorUmbral:
         comprobante_e32.refresh_from_db()
         assert comprobante_e32.estado == Comprobante.ESTADO_BORRADOR
         assert comprobante_e32.estado_dgii == Comprobante.ESTADO_DGII_SIN_ENVIAR
+
+
+@pytest.mark.django_db
+class TestBuilderE34:
+    def _nota(self, referencia, *, dias=10, codigo_modificacion=3):
+        from comprobantes.models import ComprobanteDetalle
+
+        nota = Comprobante.objects.create(
+            empresa=referencia.empresa,
+            tipo_ecf=34,
+            encf="E340000000001",
+            comprobante_referencia=referencia,
+            codigo_modificacion=codigo_modificacion,
+            razon_modificacion="CORRIGE MONTOS",
+            fecha_emision=referencia.fecha_emision + timedelta(days=dias),
+            monto_gravado=Decimal("1000.00"),
+            monto_itbis=Decimal("180.00"),
+            monto_total=Decimal("1180.00"),
+        )
+        ComprobanteDetalle.objects.create(
+            comprobante=nota,
+            numero_linea=1,
+            indicador_facturacion=1,
+            nombre_item="PRODUCTO DEMO",
+            indicador_bien_servicio=1,
+            cantidad=Decimal("1.00"),
+            unidad_medida=1,
+            precio_unitario_item=Decimal("1000.00"),
+            monto_item=Decimal("1000.00"),
+        )
+        return nota
+
+    def test_valida_estructura_contra_el_xsd(self, comprobante_e31):
+        validar_ecf_estructura(_xml(self._nota(comprobante_e31)), 34)
+
+    def test_orden_de_hijos_del_root(self, comprobante_e31):
+        raiz = _raiz(_xml(self._nota(comprobante_e31)))
+
+        assert [h.tag for h in raiz] == [
+            "Encabezado",
+            "DetallesItems",
+            "InformacionReferencia",
+        ]
+
+    def test_falta_referencia(self, empresa, comprobante_e31):
+        nota = self._nota(comprobante_e31)
+        nota.comprobante_referencia = None
+        nota.save(update_fields=["comprobante_referencia"])
+
+        with pytest.raises(EcfBuilderError, match="comprobante_referencia"):
+            _xml(nota)
+
+    def test_falta_codigo_modificacion(self, comprobante_e31):
+        nota = self._nota(comprobante_e31)
+        nota.codigo_modificacion = None
+        nota.save(update_fields=["codigo_modificacion"])
+
+        with pytest.raises(EcfBuilderError, match="[Cc]odigoModificacion|codigo_modificacion"):
+            _xml(nota)
+
+    def test_referencia_reciente_30_dias_indicador_cero(self, comprobante_e31):
+        xml = _xml(self._nota(comprobante_e31, dias=30))
+
+        assert _texto(xml, "Encabezado/IdDoc/IndicadorNotaCredito") == "0"
+
+    def test_referencia_vieja_31_dias_indicador_uno(self, comprobante_e31):
+        xml = _xml(self._nota(comprobante_e31, dias=31))
+
+        assert _texto(xml, "Encabezado/IdDoc/IndicadorNotaCredito") == "1"
+
+    def test_fecha_ncf_modificado_desde_referencia(self, comprobante_e31):
+        xml = _xml(self._nota(comprobante_e31, dias=10))
+
+        assert (
+            _texto(xml, "InformacionReferencia/NCFModificado")
+            == comprobante_e31.encf
+        )
+        assert (
+            _texto(xml, "InformacionReferencia/FechaNCFModificado") == "08-12-2026"
+        )
+        assert _texto(xml, "InformacionReferencia/CodigoModificacion") == "3"
+
+    def test_comprador_se_omite_si_no_hay_datos(self, comprobante_e31):
+        xml = _xml(self._nota(comprobante_e31))
+
+        assert _raiz(xml).find("Encabezado/Comprador") is None
+        validar_ecf_estructura(xml, 34)
 
 
 @pytest.mark.django_db

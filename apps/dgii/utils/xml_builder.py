@@ -109,12 +109,33 @@ def _secuencial(comprobante):
 # ─── Bloques del XML ───────────────────────────────────────────────────
 
 
+def _referencia_nota(comprobante):
+    referencia = comprobante.comprobante_referencia
+    if referencia is None:
+        raise EcfBuilderError(
+            "El tipo 34 exige comprobante_referencia (comprobante que se modifica)."
+        )
+    return referencia
+
+
+def _indicador_nota_credito(comprobante) -> str:
+    """0 si la nota se emite dentro de 30 días calendario de la referencia; 1 si no."""
+    referencia = _referencia_nota(comprobante)
+    dias = (
+        _a_hora_rd(comprobante.fecha_emision).date()
+        - _a_hora_rd(referencia.fecha_emision).date()
+    ).days
+    return "0" if dias <= 30 else "1"
+
+
 def _construir_iddoc(comprobante, tipo_ecf):
     iddoc = etree.Element("IdDoc")
     _agregar(iddoc, "TipoeCF", str(tipo_ecf))
     _agregar(iddoc, "eNCF", _texto(comprobante.encf, "eNCF", maximo=13))
 
-    if tipo_ecf == 31:
+    if tipo_ecf == 34:
+        _agregar(iddoc, "IndicadorNotaCredito", _indicador_nota_credito(comprobante))
+    elif tipo_ecf == 31:
         secuencial = _secuencial(comprobante)
         vencimiento = getattr(secuencial, "fecha_vencimiento_secuencia", None)
         if vencimiento is None:
@@ -168,6 +189,10 @@ def _construir_comprador(comprobante, tipo_ecf):
             _texto(razon, "Comprador (RazonSocialComprador)"),
         )
         return comprador
+
+    # E34 omite Comprador si no hay datos; E32 lo emite vacío a propósito.
+    if tipo_ecf == 34 and not (rnc or razon or comprobante.direccion_comprador):
+        return None
 
     # E32 admite <Comprador/>: todos los hijos son opcionales.
     if rnc:
@@ -231,6 +256,30 @@ def _construir_detalles(detalles):
     return contenedor
 
 
+def _construir_informacion_referencia(comprobante):
+    referencia = _referencia_nota(comprobante)
+    ncf = _texto(referencia.encf, "NCFModificado (referencia.encf)", maximo=19)
+    if len(ncf) < 11:
+        raise EcfBuilderError(
+            f"NCFModificado debe tener entre 11 y 19 caracteres (recibido {len(ncf)})."
+        )
+
+    codigo = comprobante.codigo_modificacion
+    if codigo not in (1, 2, 3, 4, 5):
+        raise EcfBuilderError(
+            "El tipo 34 exige codigo_modificacion en {1,2,3,4,5} "
+            f"(recibido {codigo!r})."
+        )
+
+    info = etree.Element("InformacionReferencia")
+    _agregar(info, "NCFModificado", ncf)
+    _agregar(info, "FechaNCFModificado", _fecha(referencia.fecha_emision))
+    _agregar(info, "CodigoModificacion", str(codigo))
+    if comprobante.razon_modificacion:
+        _agregar(info, "RazonModificacion", comprobante.razon_modificacion.strip())
+    return info
+
+
 # ─── API pública ───────────────────────────────────────────────────────
 
 
@@ -241,9 +290,9 @@ def build_ecf_xml(comprobante, detalles=None) -> bytes:
     except (TypeError, ValueError):
         raise EcfBuilderError(f"tipo_ecf inválido: {comprobante.tipo_ecf!r}")
 
-    if tipo_ecf != 31 and tipo_ecf != 32:
+    if tipo_ecf not in (31, 32, 34):
         raise EcfBuilderError(
-            f"Tipo e-CF {tipo_ecf} no soportado por el builder todavía (E31/E32 en esta fase)."
+            f"Tipo e-CF {tipo_ecf} no soportado por el builder todavía (E31/E32/E34)."
         )
 
     if detalles is None:
@@ -260,9 +309,13 @@ def build_ecf_xml(comprobante, detalles=None) -> bytes:
     _agregar(encabezado, "Version", "1.0")
     encabezado.append(_construir_iddoc(comprobante, tipo_ecf))
     encabezado.append(_construir_emisor(comprobante))
-    encabezado.append(_construir_comprador(comprobante, tipo_ecf))
+    comprador = _construir_comprador(comprobante, tipo_ecf)
+    if comprador is not None:
+        encabezado.append(comprador)
     encabezado.append(_construir_totales(comprobante))
 
     root.append(_construir_detalles(detalles))
+    if tipo_ecf == 34:
+        root.append(_construir_informacion_referencia(comprobante))
 
     return etree.tostring(root, xml_declaration=True, encoding="UTF-8")

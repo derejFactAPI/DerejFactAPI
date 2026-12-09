@@ -110,7 +110,7 @@ class DGIILog(models.Model):
 
     def save(self, *args, **kwargs):
         """Los logs son append-only. No se modifican."""
-        if self.pk:
+        if not self._state.adding:
             raise ValidationError(
                 "Los registros de auditoría no pueden modificarse."
             )

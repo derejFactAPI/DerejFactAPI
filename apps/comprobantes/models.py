@@ -278,9 +278,11 @@ class Comprobante(models.Model):
 
     TRANSICIONES_ESTADO_DGII = {
         "SIN_ENVIAR":           {"ENVIADO", "INCIERTO", "ERROR_RED", "CONTINGENCIA"},
-        "ENVIADO":              {"EN_PROCESO", "ACEPTADO", "ACEPTADO_CONDICIONAL", "RECHAZADO"},
+        "ENVIADO":              {"EN_PROCESO", "ACEPTADO", "ACEPTADO_CONDICIONAL", "RECHAZADO", "ERROR_RED", "INCIERTO"},
         "EN_PROCESO":           {"EN_PROCESO", "ACEPTADO", "ACEPTADO_CONDICIONAL", "RECHAZADO"},
-        "INCIERTO":             {"ENVIADO", "ERROR_RED"},  # solo tras consulta
+        # Salidas solo como resultado de una consulta. emitir_ecf() nunca reenvía
+        # desde INCIERTO: exige consultar primero.
+        "INCIERTO":             {"ENVIADO", "ERROR_RED"},
         "ERROR_RED":            {"ENVIADO", "INCIERTO", "CONTINGENCIA"},
         "CONTINGENCIA":         {"ENVIADO", "INCIERTO"},
         "RECHAZADO":            {"ENVIADO"},  # # VERIFICAR: regla del e-NCF tras rechazo según normativa DGII
@@ -461,6 +463,8 @@ class Comprobante(models.Model):
 
     @property
     def puede_reintentarse(self):
+        if self.estado_dgii == self.ESTADO_DGII_INCIERTO:
+            return False
         return self.estado in {
             self.ESTADO_RECHAZADO,
             self.ESTADO_ERROR,

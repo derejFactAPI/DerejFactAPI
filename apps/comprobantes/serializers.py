@@ -182,11 +182,31 @@ class ComprobanteCreateSerializer(serializers.ModelSerializer):
                     attrs["razon_social_comprador"] = "CONSUMIDOR FINAL"
 
     def _validar_nota_modificacion(self, attrs):
-        if attrs.get("tipo_ecf") in [33, 34]:
-            ncf_mod = attrs.get("ncf_modificado")
-            if not ncf_mod:
+        tipo = attrs.get("tipo_ecf")
+
+        if tipo == 33:
+            if not attrs.get("ncf_modificado"):
                 raise serializers.ValidationError(
-                    "Tipos 33/34 requieren ncf_modificado."
+                    "Tipo 33 requiere ncf_modificado."
+                )
+
+        if tipo == 34:
+            referencia = attrs.get("comprobante_referencia")
+            if not referencia:
+                raise serializers.ValidationError(
+                    "Tipo 34 requiere comprobante_referencia."
+                )
+
+            codigo = attrs.get("codigo_modificacion")
+            if codigo not in (1, 2, 3, 4, 5):
+                raise serializers.ValidationError(
+                    "Tipo 34 requiere codigo_modificacion en {1,2,3,4,5}."
+                )
+
+            empresa = attrs.get("empresa") or self.context.get("empresa")
+            if empresa is not None and referencia.empresa_id != empresa.pk:
+                raise serializers.ValidationError(
+                    "La referencia del tipo 34 debe ser de la misma empresa que la nota."
                 )
 
     def _validar_tipo(self, attrs):
