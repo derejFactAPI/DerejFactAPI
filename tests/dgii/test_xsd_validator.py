@@ -209,7 +209,7 @@ def test_gate_bloquea_envio_si_xml_invalido(
     invalido = _mutar(_fixture(31), b"<ECF>", b'<ECF xmlns="http://dgii.gov.do/ecf">')
 
     with patch("dgii.services.build_ecf_xml", return_value=invalido), patch(
-        "dgii.services.sign_xml", side_effect=lambda xml, path, pin: xml
+        "dgii.services.sign_xml", side_effect=lambda xml, *args, **kwargs: xml
     ), patch("dgii.services.DgiiClient") as cliente, patch(
         "dgii.services._save_xml"
     ) as guardar:
@@ -222,13 +222,13 @@ def test_gate_bloquea_envio_si_xml_invalido(
 
 @pytest.mark.django_db
 def test_gate_permite_envio_si_xml_valido(
-    comprobante, certificado_digital, settings, tmp_path
+    comprobante, certificado_digital, xml_e31_firmado, settings, tmp_path
 ):
     settings.XML_BASE_PATH = str(tmp_path)
-    valido = _fixture(31)
+    valido = xml_e31_firmado
 
     with patch("dgii.services.build_ecf_xml", return_value=valido), patch(
-        "dgii.services.sign_xml", side_effect=lambda xml, path, pin: xml
+        "dgii.services.sign_xml", side_effect=lambda xml, *args, **kwargs: xml
     ), patch("dgii.services.DgiiClient") as cliente:
         cliente.return_value.timeout = 20
         cliente.return_value.enviar_ecf.return_value = {"track_id": "TRACK-1", "estado": None}

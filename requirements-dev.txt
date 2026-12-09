@@ -1,0 +1,3 @@
+-r requirements.txt
+# Verificación XMLDSig opcional en desarrollo/tests (no requerida en producción)
+signxml
