@@ -222,10 +222,10 @@ def test_gate_bloquea_envio_si_xml_invalido(
 
 @pytest.mark.django_db
 def test_gate_permite_envio_si_xml_valido(
-    comprobante, certificado_digital, settings, tmp_path
+    comprobante, certificado_digital, xml_e31_firmado, settings, tmp_path
 ):
     settings.XML_BASE_PATH = str(tmp_path)
-    valido = _fixture(31)
+    valido = xml_e31_firmado
 
     with patch("dgii.services.build_ecf_xml", return_value=valido), patch(
         "dgii.services.sign_xml", side_effect=lambda xml, *args, **kwargs: xml

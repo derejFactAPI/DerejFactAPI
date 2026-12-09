@@ -57,7 +57,7 @@ def generar_p12_memoria(
     return p12_bytes, private_key, cert
 
 
-@pytest.fixture
+@pytest.fixture(scope="session")
 def p12_pin() -> bytes:
     return b"test1234"
 
@@ -76,24 +76,41 @@ def fernet_key() -> bytes:
     return key.encode() if isinstance(key, str) else key
 
 
-@pytest.fixture
+@pytest.fixture(scope="session")
 def p12_bundle(p12_pin: bytes):
     return generar_p12_memoria(pin=p12_pin)
 
 
-@pytest.fixture
+@pytest.fixture(scope="session")
 def p12_bytes(p12_bundle) -> bytes:
     return p12_bundle[0]
 
 
-@pytest.fixture
+@pytest.fixture(scope="session")
 def private_key(p12_bundle):
     return p12_bundle[1]
 
 
-@pytest.fixture
+@pytest.fixture(scope="session")
 def certificate(p12_bundle):
     return p12_bundle[2]
+
+
+@pytest.fixture(scope="session")
+def xml_e31_firmado(p12_bytes: bytes, p12_pin: bytes) -> bytes:
+    """Fixture E31 firmado una vez por sesión con el mismo .p12 de `certificado_digital`."""
+    from pathlib import Path
+    from lxml import etree
+    from dgii.utils.xml_signer import sign_xml
+
+    fixture_path = Path(__file__).resolve().parents[1] / "fixtures" / "ecf" / "e31-valido.xml"
+    root = etree.fromstring(fixture_path.read_bytes())
+    for tag in ("FechaHoraFirma", "Signature", "{http://www.w3.org/2000/09/xmldsig#}Signature"):
+        nodo = root.find(tag)
+        if nodo is not None:
+            root.remove(nodo)
+    xml_sin_firma = etree.tostring(root, xml_declaration=True, encoding="UTF-8")
+    return sign_xml(xml_sin_firma, p12_bytes, p12_pin.decode("utf-8"))
 
 
 @pytest.fixture

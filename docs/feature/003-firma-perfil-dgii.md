@@ -80,9 +80,10 @@ cuota PR #2 (F5), QR/timbre y hardening de autofirmados fuera de modo simulado (
      RSA (ej. EC/DSA) o menores de 2048 bits se rechazan explícitamente.
    - Vigencia del certificado (`not_valid_before_utc <= ahora <= not_valid_after_utc`)
      evaluada contra un reloj inyectable (`now`) para pruebas determinísticas.
-   - En `_preparar_envio`, se persiste `certificado_usado = cert` y se comprueba que el
-     certificado embebido en `<ds:X509Certificate>` dentro del XML firmado coincide byte a
-     byte (DER) con el `CertificadoDigital` elegido.
+   - En `_preparar_envio`, se persiste `certificado_usado = cert` y es **obligatorio**
+     (sin saltos silenciosos) que el XML firmado contenga `<ds:X509Certificate>` (DER
+     idéntico al `CertificadoDigital` elegido) y `<ds:SignatureValue>` válido para extraer
+     `CodigoSeguridad`; si falta cualquiera, falla antes de guardar o cambiar estados.
 6. **Código de seguridad (`CodigoSeguridad`):**
    - Son los **primeros 6 caracteres del base64 estándar** del texto de `<ds:SignatureValue>`
      (eliminando espacios y saltos de línea). Se guarda en `Comprobante.codigo_seguridad_dgii`.
@@ -110,8 +111,8 @@ cuota PR #2 (F5), QR/timbre y hardening de autofirmados fuera de modo simulado (
      para F6).
    - Nota técnica: tanto `xmlsec` como `lxml` C14N utilizan `libxml2` internamente para
      canonicalización; `cryptography` verifica las operaciones OpenSSL (RSA-SHA256 /
-     SHA-256). `signxml` no está instalado en `venv_linux` y queda como dependencia de
-     desarrollo opcional si se decide instalar aparte.
+     SHA-256). `signxml` se registra en `requirements-dev.txt` como dependencia opcional
+     de desarrollo (no en `requirements.txt` de producción).
 
 ## Módulos afectados
 
@@ -124,7 +125,8 @@ cuota PR #2 (F5), QR/timbre y hardening de autofirmados fuera de modo simulado (
 - `tests/dgii/conftest.py`
 - `tests/dgii/test_xml_signing.py`
 - `tests/dgii/test_emision_servicio.py`
-- `tests/dgii/test_xsd_validator.py` (ajuste de firma de mock en 2 lambdas)
+- `tests/dgii/test_xsd_validator.py` (ajuste de firma de mock en 2 lambdas y fixture firmado)
+- `requirements-dev.txt` (nuevo, añade `signxml` solo para desarrollo)
 
 ## Cambios en Base de Datos
 
@@ -182,6 +184,6 @@ cuota PR #2 (F5), QR/timbre y hardening de autofirmados fuera de modo simulado (
 ## Estado
 
 Completada en rama `feat/dgii-f3-firma-xml`. Suite completa en WSL (`venv_linux`):
-`306 passed` (0 skipped; vs. baseline `292 passed, 1 skipped`). `makemigrations --check`
+`308 passed` (0 skipped; vs. baseline `292 passed, 1 skipped`). `makemigrations --check`
 y `manage.py check` limpios. Pendiente PR hacia `development` (sin avanzar a ambientes/F4
 sin confirmación).

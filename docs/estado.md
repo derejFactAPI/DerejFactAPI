@@ -192,8 +192,8 @@
 > - **Hardening F6:** el firmador admite certificados autofirmados para pruebas; en F6 deben
 >   permitirse solo en modo simulado.
 > - **Verificación independiente:** `lxml` C14N y `xmlsec` comparten `libxml2` (mientras
->   `cryptography` verifica RSA-SHA256/SHA-256 con OpenSSL). `signxml` no está instalado
->   en `venv_linux` y queda anotado como dependencia opcional de desarrollo.
+>   `cryptography` verifica RSA-SHA256/SHA-256 con OpenSSL). `signxml` queda en
+>   `requirements-dev.txt` como dependencia opcional de desarrollo (no en producción).
 
 ### Fase 3 — Deuda Técnica
 - ✅ 3.1 `CleanModelSerializer` con `partial=True`
@@ -268,3 +268,4 @@ Estas discrepancias quedan documentadas en `docs/studio.md` (§13 y §14) como d
 | 2026-12-08 | DGII e-CF | PR #2 + #3 en `development` | Integrado PR #2 (seguridad API Keys y suscripciones) y PR #3 (F1+F2 completas) en `development` (`e525730`). Nuevo baseline en WSL (`venv_linux`): **292 passed, 1 skipped**, `makemigrations --check` limpio. Se registra deuda de consumo del PR #2 para F5 |
 | 2026-12-08 | DGII e-CF | F3 (docs) | Creado `docs/feature/003-firma-perfil-dgii.md` en rama `feat/dgii-f3-firma-xml` |
 | 2026-12-08 | DGII e-CF | F3 (cierre) | Firma XMLDSig en perfil DGII (`C14N` inclusivo, `URI=""`, `RSA-SHA256`, `ns="ds"`, XML compacto), `Comprobante.fecha_hora_firma` + migración `0012`, `.p12` y PIN solo en memoria, validación RSA >= 2048 y vigencia X.509, correspondencia X.509 embebido vs `certificado_usado`, `CodigoSeguridad` base64 estándar, reutilización en reintentos verificando `xml_hash`, verificación independiente (`lxml` C14N + `cryptography`), tests con autofirmados en memoria y reactivación E31/E32/E34. Suite: **306 passed** (0 skipped); `makemigrations --check` limpio |
+| 2026-12-09 | DGII e-CF | F3 (ajuste) | Validación obligatoria (sin saltos silenciosos) de `<ds:X509Certificate>` y `<ds:SignatureValue>` en `_preparar_envio`, adaptación de 5 mocks con fixture E31 firmado en `conftest.py`, 2 tests nuevos de ausencia de X.509/`SignatureValue`, y creación de `requirements-dev.txt` (`signxml`). Suite: **308 passed** (0 skipped); `makemigrations --check` limpio |

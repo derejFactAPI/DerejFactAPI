@@ -92,7 +92,7 @@ class TestPreparacionAntesDeEnviado:
         cliente.assert_not_called()
 
     def test_envio_exitoso_marca_enviado_antes_del_http_y_guarda_xml(
-        self, comprobante_e31, certificado_digital, xml_base
+        self, comprobante_e31, certificado_digital, xml_e31_firmado, xml_base
     ):
         visto = {}
 
@@ -102,8 +102,8 @@ class TestPreparacionAntesDeEnviado:
             visto["xml_path"] = actual.xml_path
             return {"track_id": "TRACK-1", "estado": "ACEPTADO"}
 
-        with patch("dgii.services.build_ecf_xml", return_value=XML_VALIDO_E31), patch(
-            "dgii.services.sign_xml", return_value=XML_VALIDO_E31
+        with patch("dgii.services.build_ecf_xml", return_value=xml_e31_firmado), patch(
+            "dgii.services.sign_xml", return_value=xml_e31_firmado
         ), patch("dgii.services.DgiiClient") as cliente:
             cliente.return_value.timeout = 20
             cliente.return_value.enviar_ecf.side_effect = _enviar
@@ -125,10 +125,10 @@ class TestPreparacionAntesDeEnviado:
 
 class TestDobleEnvio:
     def test_segunda_llamada_sobre_enviado_no_reprepara_ni_reenvia(
-        self, comprobante_e31, certificado_digital, xml_base
+        self, comprobante_e31, certificado_digital, xml_e31_firmado, xml_base
     ):
-        with patch("dgii.services.build_ecf_xml", return_value=XML_VALIDO_E31), patch(
-            "dgii.services.sign_xml", return_value=XML_VALIDO_E31
+        with patch("dgii.services.build_ecf_xml", return_value=xml_e31_firmado), patch(
+            "dgii.services.sign_xml", return_value=xml_e31_firmado
         ), patch("dgii.services.DgiiClient") as cliente:
             cliente.return_value.timeout = 20
             # Sin veredicto fiscal: el comprobante queda ENVIADO tras la primera llamada.
@@ -150,14 +150,14 @@ class TestDobleEnvio:
         cliente.assert_not_called()
 
     def test_reintento_forzado_desde_error_red_si_envia(
-        self, comprobante_e31, certificado_digital, xml_base
+        self, comprobante_e31, certificado_digital, xml_e31_firmado, xml_base
     ):
         comprobante_e31.estado = Comprobante.ESTADO_EMITIDO
         comprobante_e31.estado_dgii = Comprobante.ESTADO_DGII_ERROR_RED
         comprobante_e31.save(update_fields=["estado", "estado_dgii", "actualizado_at"])
 
-        with patch("dgii.services.build_ecf_xml", return_value=XML_VALIDO_E31), patch(
-            "dgii.services.sign_xml", return_value=XML_VALIDO_E31
+        with patch("dgii.services.build_ecf_xml", return_value=xml_e31_firmado), patch(
+            "dgii.services.sign_xml", return_value=xml_e31_firmado
         ), patch("dgii.services.DgiiClient") as cliente:
             cliente.return_value.timeout = 20
             cliente.return_value.enviar_ecf.return_value = {
@@ -174,14 +174,14 @@ class TestDobleEnvio:
 
 class TestTimeoutYEstadoIncierto:
     def test_timeout_marca_incierto_y_no_reenvia(
-        self, comprobante_e31, certificado_digital, xml_base
+        self, comprobante_e31, certificado_digital, xml_e31_firmado, xml_base
     ):
         error = DgiiClientError(
             "HTTPSConnectionPool: Read timed out. (read timeout=20)"
         )
 
-        with patch("dgii.services.build_ecf_xml", return_value=XML_VALIDO_E31), patch(
-            "dgii.services.sign_xml", return_value=XML_VALIDO_E31
+        with patch("dgii.services.build_ecf_xml", return_value=xml_e31_firmado), patch(
+            "dgii.services.sign_xml", return_value=xml_e31_firmado
         ), patch("dgii.services.DgiiClient") as cliente:
             cliente.return_value.timeout = 20
             cliente.return_value.enviar_ecf.side_effect = error
@@ -399,6 +399,58 @@ class TestFirmaRealYReintentos:
                 services.emitir_ecf(str(comprobante_e31.id))
 
         cliente.assert_not_called()
+
+    def test_xml_firmado_sin_x509_certificate_falla_sin_guardar_ni_cambiar_estado(
+        self, comprobante_e31, certificado_digital, xml_e31_firmado, xml_base
+    ):
+        from lxml import etree
+        from dgii.utils.xml_signer import DS_NS, XmlSigningError
+
+        root = etree.fromstring(xml_e31_firmado)
+        x509_data = root.find(f".//{{{DS_NS}}}X509Data")
+        assert x509_data is not None
+        x509_data.getparent().remove(x509_data)
+        sin_cert = etree.tostring(root, xml_declaration=True, encoding="UTF-8")
+
+        with patch("dgii.services.sign_xml", return_value=sin_cert), patch(
+            "dgii.services.DgiiClient"
+        ) as cliente:
+            with pytest.raises(XmlSigningError, match="X509Certificate"):
+                services.emitir_ecf(str(comprobante_e31.id))
+
+        cliente.assert_not_called()
+        comprobante_e31.refresh_from_db()
+        assert comprobante_e31.estado == Comprobante.ESTADO_BORRADOR
+        assert comprobante_e31.estado_dgii == Comprobante.ESTADO_DGII_SIN_ENVIAR
+        assert comprobante_e31.xml_path == ""
+        assert comprobante_e31.xml_hash == ""
+        assert list(xml_base.rglob("*.xml")) == []
+
+    def test_xml_firmado_sin_signature_value_falla_sin_guardar_ni_cambiar_estado(
+        self, comprobante_e31, certificado_digital, xml_e31_firmado, xml_base
+    ):
+        from lxml import etree
+        from dgii.utils.xml_signer import DS_NS, XmlSigningError
+
+        root = etree.fromstring(xml_e31_firmado)
+        sv = root.find(f".//{{{DS_NS}}}SignatureValue")
+        assert sv is not None
+        sv.getparent().remove(sv)
+        sin_sv = etree.tostring(root, xml_declaration=True, encoding="UTF-8")
+
+        with patch("dgii.services.sign_xml", return_value=sin_sv), patch(
+            "dgii.services.DgiiClient"
+        ) as cliente:
+            with pytest.raises(XmlSigningError, match="SignatureValue"):
+                services.emitir_ecf(str(comprobante_e31.id))
+
+        cliente.assert_not_called()
+        comprobante_e31.refresh_from_db()
+        assert comprobante_e31.estado == Comprobante.ESTADO_BORRADOR
+        assert comprobante_e31.estado_dgii == Comprobante.ESTADO_DGII_SIN_ENVIAR
+        assert comprobante_e31.xml_path == ""
+        assert comprobante_e31.xml_hash == ""
+        assert list(xml_base.rglob("*.xml")) == []
 
     def test_fallo_firma_pin_incorrecto_no_filtra_secretos_ni_deja_archivo_ni_cambia_estado(
         self, comprobante_e31, certificado_digital, xml_base, fernet_key, caplog

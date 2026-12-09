@@ -139,27 +139,20 @@ def _save_xml(xml_bytes: bytes, path: str) -> str:
     return hashlib.sha256(xml_bytes).hexdigest()
 
 
-def _extraer_codigo_seguridad_si_presente(xml_firmado: bytes) -> str:
-    """Extrae CodigoSeguridad si hay <ds:SignatureValue>; permite mocks con <Signature/> vacío."""
-    from lxml import etree
-    from dgii.utils.xml_signer import DS_NS
-
-    root = etree.fromstring(xml_firmado)
-    sv = root.find(f".//{{{DS_NS}}}SignatureValue")
-    if sv is None or not sv.text or not sv.text.strip():
-        return ""
-    return extraer_codigo_seguridad(sv.text)
-
-
 def _verificar_certificado_embebido_coincide(
     xml_firmado: bytes, p12_bytes: bytes, cert_pin: str
 ) -> None:
-    """Comprueba que el X.509 embebido en el XML firmado coincide con el .p12 elegido."""
+    """
+    Comprueba de forma obligatoria que el XML firmado contiene <ds:X509Certificate>
+    y que su certificado DER coincide byte a byte con el .p12 seleccionado.
+    """
     from cryptography.hazmat.primitives import serialization
 
     der_embebido = extraer_certificado_der(xml_firmado)
     if der_embebido is None:
-        return
+        raise XmlSigningError(
+            "El XML firmado no contiene <ds:X509Certificate>; no se puede verificar identidad."
+        )
     _, cert_esperado = cargar_pkcs12_memoria(p12_bytes, cert_pin)
     der_esperado = cert_esperado.public_bytes(serialization.Encoding.DER)
     if der_embebido != der_esperado:
@@ -202,7 +195,7 @@ def _preparar_envio(comprobante: Comprobante) -> bytes:
     )
 
     _verificar_certificado_embebido_coincide(xml_firmado, p12_bytes, cert_pin)
-    codigo_seguridad = _extraer_codigo_seguridad_si_presente(xml_firmado)
+    codigo_seguridad = extraer_codigo_seguridad(xml_firmado)
 
     # Gate F2: el XSD de DGII exige la firma (xs:any minOccurs=1), así que se valida el
     # XML ya firmado, que es el artefacto exacto que se envía. Un XML inválido no se
