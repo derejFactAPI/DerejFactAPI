@@ -30,4 +30,4 @@ def reintentar_contingencia():
         .exclude(estado_dgii=Comprobante.ESTADO_DGII_INCIERTO)
     )
     for c in comprobantes:
-        reintentar_envio_ecf.delay(c.id)
+        reintentar_envio_ecf.delay(str(c.id))

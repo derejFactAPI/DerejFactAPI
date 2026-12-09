@@ -463,6 +463,8 @@ class Comprobante(models.Model):
 
     @property
     def puede_reintentarse(self):
+        if self.estado_dgii == self.ESTADO_DGII_INCIERTO:
+            return False
         return self.estado in {
             self.ESTADO_RECHAZADO,
             self.ESTADO_ERROR,

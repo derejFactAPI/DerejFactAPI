@@ -55,3 +55,12 @@ class TestDGIILogAppendOnly(TestCase):
         with self.assertRaises(DatabaseError):
             with transaction.atomic():
                 DGIILog.objects.filter(pk=log.pk).update(mensaje="cambio directo")
+
+    def test_queryset_delete_falla_en_la_base(self):
+        log = self._crear()
+
+        with self.assertRaises(DatabaseError):
+            with transaction.atomic():
+                DGIILog.objects.filter(pk=log.pk).delete()
+
+        self.assertEqual(DGIILog.objects.count(), 1)

@@ -275,4 +275,4 @@ class TestReintentosRechazanIncierto:
         with patch("dgii.tasks.reintentar_envio_ecf.delay") as delay:
             reintentar_contingencia()
 
-        delay.assert_called_once_with(cont.id)
+        delay.assert_called_once_with(str(cont.id))

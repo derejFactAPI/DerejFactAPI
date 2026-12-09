@@ -392,6 +392,27 @@ class TestReintentarEndpoint(TestCase):
         c.refresh_from_db()
         self.assertEqual(c.estado_dgii, Comprobante.ESTADO_DGII_INCIERTO)
 
+    def test_puede_reintentarse_excluye_incierto(self):
+        c_incierto = Comprobante(
+            empresa=self.empresa,
+            tipo_ecf=31,
+            rnc_emisor=self.empresa.rnc,
+            monto_total=1180,
+            estado=Comprobante.ESTADO_CONTINGENCIA,
+            estado_dgii=Comprobante.ESTADO_DGII_INCIERTO,
+        )
+        c_contingencia = Comprobante(
+            empresa=self.empresa,
+            tipo_ecf=31,
+            rnc_emisor=self.empresa.rnc,
+            monto_total=1180,
+            estado=Comprobante.ESTADO_CONTINGENCIA,
+            estado_dgii=Comprobante.ESTADO_DGII_CONTINGENCIA,
+        )
+
+        self.assertFalse(c_incierto.puede_reintentarse)
+        self.assertTrue(c_contingencia.puede_reintentarse)
+
 
 class TestInmutabilidadComprobantes(TestCase):
     """Pruebas de inmutabilidad real tanto a nivel de modelo como de API (409 Conflict)."""
