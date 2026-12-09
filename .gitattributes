@@ -1,0 +1,2 @@
+# XSD oficiales de DGII: conservar bytes exactos (BOM/CRLF) para auditar el parche por hash.
+apps/dgii/schemas/** -text

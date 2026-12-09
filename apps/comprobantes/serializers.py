@@ -4,6 +4,7 @@ from rest_framework import serializers
 from django.core.exceptions import ValidationError
 
 from .models import Comprobante, ComprobanteDetalle
+from .totals import calcular_totales
 
 
 class ComprobanteDetalleSerializer(serializers.ModelSerializer):
@@ -11,6 +12,7 @@ class ComprobanteDetalleSerializer(serializers.ModelSerializer):
         model = ComprobanteDetalle
         fields = [
             "numero_linea", "indicador_facturacion", "nombre_item",
+            "indicador_bien_servicio",
             "cantidad", "unidad_medida", "precio_unitario_item",
             "descuento_monto", "monto_item",
         ]
@@ -74,38 +76,16 @@ class ComprobanteCreateSerializer(serializers.ModelSerializer):
         return 100
 
     def _validar_totales(self, attrs):
-        TASAS = {1: Decimal("0.18"), 2: Decimal("0.16"), 3: Decimal("0.00")}
-        monto_gravado = Decimal("0")
-        monto_exento = Decimal("0")
-        total_itbis = Decimal("0")
-        monto_impuesto_adicional = attrs.get("monto_impuesto_adicional", Decimal("0"))
+        totales = calcular_totales(
+            attrs.get("detalles", []),
+            indicador_monto_gravado=attrs.get("indicador_monto_gravado", 0),
+            monto_impuesto_adicional=attrs.get("monto_impuesto_adicional", Decimal("0")),
+        )
 
-        for item in attrs.get("detalles", []):
-            monto = item["monto_item"]
-            indicador = item["indicador_facturacion"]
-            if indicador in TASAS:
-                tasa = TASAS[indicador]
-                if attrs.get("indicador_monto_gravado") == 1:
-                    base = (monto / (1 + tasa)).quantize(
-                        Decimal("0.01"), rounding=ROUND_HALF_UP
-                    )
-                else:
-                    base = monto
-                itbis = (base * tasa).quantize(
-                    Decimal("0.01"), rounding=ROUND_HALF_UP
-                )
-                monto_gravado += base
-                total_itbis += itbis
-            elif indicador == 4:
-                monto_exento += monto
-
-        total_calculado = (
-            monto_gravado + monto_exento + total_itbis + monto_impuesto_adicional
-        ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-        if total_calculado != attrs["monto_total"]:
+        if totales.monto_total != attrs["monto_total"]:
             raise serializers.ValidationError({
                 "monto_total": (
-                    f"Sumatoria calculada ({total_calculado}) no coincide "
+                    f"Sumatoria calculada ({totales.monto_total}) no coincide "
                     f"con monto_total declarado ({attrs['monto_total']})."
                 )
             })

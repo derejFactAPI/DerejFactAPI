@@ -63,6 +63,15 @@ class Secuencial(models.Model):
         help_text="Número máximo autorizado para este tipo.",
     )
 
+    fecha_vencimiento_secuencia = models.DateField(
+        null=True,
+        blank=True,
+        help_text=(
+            "Fecha de vencimiento de la secuencia autorizada (dd-MM-AAAA en el XML). "
+            "Obligatoria para los tipos cuyo XSD la exige, como el E31."
+        ),
+    )
+
     # Bloqueo para mantenimiento o cuando se agota el rango
     bloqueado = models.BooleanField(
         default=False,

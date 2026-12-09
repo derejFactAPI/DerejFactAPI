@@ -24,6 +24,7 @@
 | Corrección Fiscal — CF.2 (Firma/XML) | 0 | 4 |
 | Corrección Fiscal — CF.3 (Operación) | 0 | 4 |
 | Corrección Fiscal — CF.4 (Secundarias) | 0 | 7 |
+| DGII e-CF — F2 Validación XSD local | 8 | 8 |
 
 ---
 
@@ -84,6 +85,54 @@
 - [x] DGII.8 Crear `DGIILogViewSet`
 - [x] DGII.9 Agregar 3 `@action` a `ComprobanteViewSet`
 - [x] DGII.10 Registrar rutas + admin
+
+### DGII e-CF — Corrección de integración (F1–F6)
+- [x] F2.1 Vendorizar originales E31/E32/E34 en `apps/dgii/schemas/originales/`
+- [x] F2.2 Vendorizar copias corregidas + `README.md` con URLs y SHA-256
+- [x] F2.3 `.gitattributes` con `apps/dgii/schemas/** -text`
+- [x] F2.4 `xsd_validator.py` con caché por hilo y errores legibles
+- [x] F2.5 Gate post-firma en `_ejecutar_envio` (antes de guardar y de enviar)
+- [x] F2.6 Fixtures estructurales válidos E31/E32/E34
+- [x] F2.7 22 tests: esquemas, parche, hashes, válidos, inválidos y gate
+- [x] F2.8 Suite completa en verde (209 passed)
+- [ ] F1 Builder alineado al XSD
+  - [x] F1.0 Helper compartido de totales (`apps/comprobantes/totals.py`)
+  - [x] F1.1 Migraciones + modelos (`indicador_bien_servicio`, `fecha_vencimiento_secuencia`)
+  - [x] F1.2 `validar_ecf_estructura()` con placeholders pre-firma
+  - [x] F1.3 Gate pre-firma en `_ejecutar_envio`
+  - [x] F1.4 Builder E31 + tests (commit E31)
+  - [x] F1.5 Builder E32 + tests (commit E32)
+  - [ ] F1.6 Builder E34 + tests (commit E34)
+  - [x] F1.7 Desacoplar `test_xml_signing.py` del builder
+  - [x] F1.8 Suite verde al cierre del commit E32 (248 passed, 1 skipped)
+- [ ] F3 Firma en perfil DGII
+- [ ] F4 Autenticación (Semilla → ValidarSemilla)
+- [ ] F5 Recepción y consulta
+- [ ] F6 Cierre (QR/timbre, hardening de certificados)
+
+> **Deuda registrada para F5:** `emitir_ecf()` marca `estado_dgii = ENVIADO` antes de
+> construir y validar el XML. Si el gate XSD falla, el comprobante queda como enviado sin
+> haber salido. Además `TRANSICIONES_ESTADO_DGII["ENVIADO"]` no admite `ERROR_RED`, por lo
+> que `_marcar_error_red` fallaría desde ese estado. F2 no toca estados.
+>
+> **Cambio incompatible F1:** `indicador_bien_servicio` es ahora requerido en
+> `POST /api/v1/comprobantes/` (campo de cada detalle). Los clientes POS deben enviarlo.
+>
+> **Regla E32 activa (F1):** el servicio de envío bloquea con
+> `EnvioE32NoPermitidoError` cualquier E32 con `monto_total < RD$250,000.00` antes de
+> firmar, sin cambiar estados y sin llamar a DGII. Esos comprobantes van como RFCE (F7).
+>
+> **Deuda F1:** `ComprobanteDetalle.unidad_medida` tiene `default=1`, que en DGII significa
+> **BARR (Barril)**. No se cambia; el POS debe enviar el código real.
+>
+> **Tarea separada — trigger `trg_detalle_immutable`:** el trigger actual
+> (`comprobantes/0002`) es `BEFORE UPDATE OR DELETE` y retorna `NEW`; en un DELETE `NEW` es
+> NULL, así que PostgreSQL cancela el borrado en silencio. Debe levantarse una excepción en
+> UPDATE y DELETE en vez de cancelar el borrado en silencio; requiere migración propia,
+> test, y revisar si algún código depende del comportamiento actual. **No se toca en esta
+> rama.** Búsqueda hecha el 2026-12-08: ningún código ni test del repo hace `.delete()`
+> directo sobre `ComprobanteDetalle` (los `.delete()` existentes son de `Comprobante`,
+> `AuditLog` y un endpoint de clientes).
 
 ### Fase 3 — Deuda Técnica
 - ✅ 3.1 `CleanModelSerializer` con `partial=True`
@@ -150,3 +199,6 @@ Estas discrepancias quedan documentadas en `docs/studio.md` (§13 y §14) como d
 | 2026-11-21 | Verificación Fase 0 | CF.0.2 | Guards 409 ahora cubren `ANULADO` vía `ESTADOS_INMUTABLES` |
 | 2026-11-21 | Verificación Fase 0 | CF.0.3 | Flujo de recuperación completo: correo real con enlace + `POST /auth/reset-password/` (token de un solo uso). 7 tests nuevos |
 | 2026-11-21 | Verificación Fase 0 | CF.0.4 | `api_key_prefix` 8→11 + migración `audit/0002`; el middleware de auditoría ya puede insertar sin `DataError` |
+| 2026-12-08 | DGII e-CF | F2 | XSD oficiales vendorizados (E31/E32/E34) con originales + parche E31 documentado por SHA-256; validador lxml con caché por hilo y gate post-firma en `_ejecutar_envio`. 22 tests nuevos, suite 209 passed. Deuda F5: `emitir_ecf` marca ENVIADO antes del gate |
+| 2026-12-08 | DGII e-CF | F1 (commit E31) | Helper de totales, migraciones (`indicador_bien_servicio`, `fecha_vencimiento_secuencia`), `validar_ecf_estructura()`, gate pre-firma y builder E31 alineado al XSD. 18 tests nuevos; suite 240 passed, 1 skipped (F3). API: `indicador_bien_servicio` requerido |
+| 2026-12-08 | DGII e-CF | F1 (commit E32) | Builder E32 (sin `FechaVencimientoSecuencia`, `Comprador` opcional) + bloqueo de envío E32 bajo RD$250,000 antes de firmar/estados/DGII. 8 tests nuevos; suite 248 passed, 1 skipped. Riesgo `<Comprador/>` vacío a verificar en sandbox |

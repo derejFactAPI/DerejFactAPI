@@ -73,3 +73,83 @@ def certificado_digital(empresa, p12_bytes, p12_pin, fernet_key):
     )
     cert.archivo.save("test_cert.p12", ContentFile(p12_bytes))
     return cert
+
+
+@pytest.fixture
+def comprobante_e31(empresa):
+    """Comprobante E31 con datos ficticios válidos para el XSD."""
+    from datetime import date, datetime, timezone as dt_timezone
+    from decimal import Decimal
+
+    from comprobantes.models import Comprobante, ComprobanteDetalle
+    from sequences.models import Secuencial
+
+    empresa.direccion = "AV. DEMO 1"
+    empresa.save(update_fields=["direccion"])
+
+    Secuencial.objects.create(
+        empresa=empresa,
+        tipo_ecf=31,
+        minimo_asignado=1,
+        maximo_asignado=1000,
+        fecha_vencimiento_secuencia=date(2027, 12, 31),
+    )
+    comprobante = Comprobante.objects.create(
+        empresa=empresa,
+        tipo_ecf=31,
+        encf="E310000000001",
+        rnc_comprador="101000002",
+        razon_social_comprador="CLIENTE DEMO SRL",
+        fecha_emision=datetime(2026, 12, 8, 14, 35, tzinfo=dt_timezone.utc),
+        monto_gravado=Decimal("1000.00"),
+        monto_itbis=Decimal("180.00"),
+        monto_total=Decimal("1180.00"),
+    )
+    ComprobanteDetalle.objects.create(
+        comprobante=comprobante,
+        numero_linea=1,
+        indicador_facturacion=1,
+        nombre_item="PRODUCTO DEMO",
+        indicador_bien_servicio=1,
+        cantidad=Decimal("1.00"),
+        unidad_medida=1,
+        precio_unitario_item=Decimal("1000.00"),
+        monto_item=Decimal("1000.00"),
+    )
+    return comprobante
+
+
+@pytest.fixture
+def comprobante_e32(empresa):
+    """Comprobante E32 con datos ficticios; monto total por debajo del umbral RFCE."""
+    from datetime import datetime, timezone as dt_timezone
+    from decimal import Decimal
+
+    from comprobantes.models import Comprobante, ComprobanteDetalle
+
+    empresa.direccion = "AV. DEMO 1"
+    empresa.save(update_fields=["direccion"])
+
+    comprobante = Comprobante.objects.create(
+        empresa=empresa,
+        tipo_ecf=32,
+        encf="E320000000001",
+        rnc_comprador="101000002",
+        razon_social_comprador="CLIENTE DEMO SRL",
+        fecha_emision=datetime(2026, 12, 8, 14, 35, tzinfo=dt_timezone.utc),
+        monto_gravado=Decimal("1000.00"),
+        monto_itbis=Decimal("180.00"),
+        monto_total=Decimal("1180.00"),
+    )
+    ComprobanteDetalle.objects.create(
+        comprobante=comprobante,
+        numero_linea=1,
+        indicador_facturacion=1,
+        nombre_item="PRODUCTO DEMO",
+        indicador_bien_servicio=1,
+        cantidad=Decimal("1.00"),
+        unidad_medida=1,
+        precio_unitario_item=Decimal("1000.00"),
+        monto_item=Decimal("1000.00"),
+    )
+    return comprobante
