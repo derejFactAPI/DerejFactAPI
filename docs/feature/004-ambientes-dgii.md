@@ -238,8 +238,13 @@ y auditoría de cambios.
   envíen o lean ese campo. El código de `dgii` ignora por completo su valor.
 - Retrocompatible con comprobantes históricos gracias al backfill por `ADD COLUMN ... DEFAULT` +
   `DROP DEFAULT` usando `DGII_AMBIENTE`.
+- **Requisito operativo de migración:** `python manage.py migrate` **debe ejecutarse con el
+  mismo `.env` (y mismo `DGII_AMBIENTE`) que usará la aplicación en ejecución**, porque la
+  migración `comprobantes/0013` lee `DGII_AMBIENTE` al aplicarse para asignar el ambiente a
+  los comprobantes existentes.
 - Desarrollo y tests siguen funcionando sin cambios en `.env` gracias al default `"simulado"`
-  en `core/settings/development.py`; en producción `DGII_AMBIENTE` es obligatoria.
+  en `core/settings/development.py`; en producción `DGII_AMBIENTE` es obligatoria y rechaza
+  `"simulado"`.
 
 ## Riesgos y seguimiento
 

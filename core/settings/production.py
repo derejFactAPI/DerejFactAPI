@@ -2,10 +2,12 @@ import os
 from django.core.exceptions import ImproperlyConfigured
 from .base import *
 
-# En producción DGII_AMBIENTE es obligatorio; nunca cae en "simulado" por omisión.
+# En producción DGII_AMBIENTE es obligatorio; nunca cae en "simulado" ni lo permite.
 DGII_AMBIENTE = env.str('DGII_AMBIENTE')
 if not str(DGII_AMBIENTE).strip():
     raise ImproperlyConfigured('DGII_AMBIENTE es obligatorio en producción.')
+if DGII_AMBIENTE == 'simulado':
+    raise ImproperlyConfigured("DGII_AMBIENTE='simulado' no está permitido en producción.")
 DGII_SIMULADO_URL = env.str('DGII_SIMULADO_URL', default='')
 
 from dgii.utils.ambientes import validar_configuracion_dgii  # noqa: E402

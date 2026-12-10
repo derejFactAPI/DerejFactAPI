@@ -63,6 +63,8 @@ class Command(BaseCommand):
             self.style.WARNING(
                 f"ADVERTENCIA: Tokens activos de '{anterior}' desactivados. "
                 f"Verifique los secuenciales e-NCF autorizados y los certificados digitales "
-                f"configurados antes de emitir en '{nuevo}'."
+                f"configurados antes de emitir en '{nuevo}'. "
+                f"Debe reiniciar Gunicorn, Celery worker y Celery beat tras el cambio "
+                f"(la caché del candado de ambiente es por proceso)."
             )
         )

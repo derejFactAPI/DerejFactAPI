@@ -104,6 +104,21 @@ class TestConfiguracionAmbienteDGII:
         assert proc.returncode != 0
         assert "DGII_AMBIENTE" in (proc.stderr + proc.stdout)
 
+    def test_produccion_rechaza_dgii_ambiente_simulado(self):
+        code = "import core.settings.production"
+        env = {**os.environ, "DGII_AMBIENTE": "simulado", "DGII_SIMULADO_URL": "http://127.0.0.1:8080"}
+        proc = subprocess.run(
+            [sys.executable, "-c", code],
+            cwd=str(BASE_DIR),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        assert proc.returncode != 0
+        assert "ImproperlyConfigured" in (proc.stderr + proc.stdout)
+        assert "simulado" in (proc.stderr + proc.stdout)
+
 
 @pytest.mark.django_db
 class TestCandadoAmbienteDGII:
@@ -227,6 +242,21 @@ class TestCandadoAmbienteDGII:
         with override_settings(DGII_AMBIENTE="testecf"):
             verificar_candado_en_arranque()
 
+    def test_base_vacia_sin_tabla_o_sin_registro_permite_arranque_y_check(self):
+        from django.db import connection
+        from dgii.models import EstadoAmbienteDGII
+        from dgii.utils.ambientes import verificar_candado_en_arranque
+
+        # Tabla creada tras migrate pero sin filas aún (base recién migrada)
+        assert EstadoAmbienteDGII.objects.count() == 0
+        verificar_candado_en_arranque()
+        assert [e for e in run_checks() if e.id == "dgii.E003"] == []
+
+        # Base completamente vacía antes de migrate (dgii_estado_ambiente no existe)
+        with patch.object(connection.introspection, "table_names", return_value=[]):
+            verificar_candado_en_arranque()
+            assert [e for e in run_checks() if e.id == "dgii.E003"] == []
+
     def test_dgiilog_acepta_simulado_y_servicios_ignoran_empresa_ambiente(
         self, comprobante_e31, certificado_digital, xml_e31_firmado, settings, tmp_path
     ):
@@ -322,6 +352,9 @@ class TestComandoCambiarAmbienteDGII:
         salida = out.getvalue().lower()
         assert "secuencial" in salida
         assert "certificado" in salida
+        assert "gunicorn" in salida
+        assert "celery worker" in salida
+        assert "celery beat" in salida
 
     @pytest.mark.parametrize(
         "origen,destino",
