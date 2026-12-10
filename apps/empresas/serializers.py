@@ -55,6 +55,7 @@ class EmpresaWriteSerializer(CleanModelSerializer):
     """
     Creación y edición (solo Superadmin).
     Excluye campos de certificado (proceso separado) y auditoría.
+    `ambiente` es obsoleto y de solo lectura: DRF ignora en silencio lo que envíe el cliente.
     """
     class Meta:
         model = Empresa
@@ -62,6 +63,7 @@ class EmpresaWriteSerializer(CleanModelSerializer):
             'rnc', 'razon_social', 'nombre_comercial',
             'ambiente', 'estado', 'activa',
         ]
+        read_only_fields = ['ambiente']
 
     def validate_rnc(self, value):
         """Valida que el RNC tenga 9 u 11 dígitos."""

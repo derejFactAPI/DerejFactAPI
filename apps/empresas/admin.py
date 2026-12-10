@@ -7,7 +7,7 @@ class EmpresaAdmin(admin.ModelAdmin):
     list_display = ['rnc', 'razon_social', 'ambiente', 'estado', 'activa', 'certificado_vence_at']
     list_filter = ['ambiente', 'estado', 'activa']
     search_fields = ['rnc', 'razon_social']
-    readonly_fields = ['id', 'creado_at', 'actualizado_at', 'deleted_at']
+    readonly_fields = ['id', 'ambiente', 'creado_at', 'actualizado_at', 'deleted_at']
 
 @admin.register(TokenDGII)
 class TokenDGIIAdmin(admin.ModelAdmin):

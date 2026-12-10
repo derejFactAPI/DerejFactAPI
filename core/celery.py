@@ -1,6 +1,7 @@
 import os
 from celery import Celery
 from celery.schedules import crontab
+from celery.signals import beat_init, worker_ready
 
 os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'core.settings.development')
 
@@ -51,3 +52,11 @@ app.conf.beat_schedule = {
         }
     },
 }
+
+
+@worker_ready.connect
+@beat_init.connect
+def _verificar_candado_dgii_en_arranque(**kwargs):
+    from dgii.utils.ambientes import verificar_candado_en_arranque
+
+    verificar_candado_en_arranque()
