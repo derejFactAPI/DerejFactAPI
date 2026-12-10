@@ -25,6 +25,7 @@ from django.db import models
 from django.core.exceptions import ValidationError
 from django.utils import timezone
 
+from dgii.utils.ambientes import AMBIENTES_DGII_CHOICES, get_dgii_ambiente
 from sequences.models import TIPOS_ECF, TIPO_ECF_CHOICES
 
 # Tipos e-CF habilitados en Fase 1 (MVP)
@@ -159,6 +160,12 @@ class Comprobante(models.Model):
     )
 
     # Respuesta DGII
+    ambiente = models.CharField(
+        max_length=20,
+        choices=AMBIENTES_DGII_CHOICES,
+        default=get_dgii_ambiente,
+        help_text="Ambiente DGII de la instancia en que se creó/emitió el comprobante.",
+    )
     estado = models.CharField(max_length=15, choices=ESTADOS, default=ESTADO_BORRADOR)
     estado_dgii = models.CharField(
         max_length=25, choices=ESTADOS_DGII_CHOICES, default=ESTADO_DGII_SIN_ENVIAR,
@@ -322,7 +329,7 @@ class Comprobante(models.Model):
             try:
                 original = Comprobante.objects.values(
                     "estado", "estado_dgii", "encf", "tipo_ecf", "empresa_id",
-                    "monto_total", "monto_gravado", "monto_exento", "monto_itbis"
+                    "ambiente", "monto_total", "monto_gravado", "monto_exento", "monto_itbis"
                 ).get(pk=self.pk)
                 if original["estado"] in {self.ESTADO_ACEPTADO, self.ESTADO_ANULADO}:
                     raise ValidationError(
@@ -334,6 +341,7 @@ class Comprobante(models.Model):
                         self.encf != original["encf"]
                         or self.tipo_ecf != original["tipo_ecf"]
                         or self.empresa_id != original["empresa_id"]
+                        or self.ambiente != original["ambiente"]
                         or self.monto_total != original["monto_total"]
                         or self.monto_gravado != original["monto_gravado"]
                         or self.monto_exento != original["monto_exento"]

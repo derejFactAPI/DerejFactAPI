@@ -57,6 +57,15 @@ def generar_p12_memoria(
     return p12_bytes, private_key, cert
 
 
+@pytest.fixture(autouse=True)
+def _limpiar_cache_candado_dgii():
+    from dgii.utils.ambientes import limpiar_cache_candado
+
+    limpiar_cache_candado()
+    yield
+    limpiar_cache_candado()
+
+
 @pytest.fixture(scope="session")
 def p12_pin() -> bytes:
     return b"test1234"

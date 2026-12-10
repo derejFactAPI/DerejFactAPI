@@ -9,22 +9,26 @@ from django.conf import settings
 
 from empresas.models import TokenDGII
 from empresas.crypto import cifrar, descifrar
+from dgii.exceptions import DgiiClientError
 from dgii.models import DGIILog
-
-
-class DgiiClientError(Exception):
-    pass
+from dgii.utils.ambientes import (
+    AMBIENTE_SIMULADO,
+    asegurar_candado_ambiente,
+    base_url_para_ambiente,
+    resolver_ruta_dgii,
+)
 
 
 class DgiiClient:
     def __init__(self, empresa):
         self.empresa = empresa
-        self.ambiente = empresa.ambiente
-        self.base_url = self._base_url_for_ambiente(empresa.ambiente)
+        # El ambiente lo fija la instancia (DGII_AMBIENTE + candado), nunca empresa.ambiente.
+        self.ambiente = asegurar_candado_ambiente()
+        self.base_url = base_url_para_ambiente(self.ambiente)
         self.timeout = getattr(settings, "DGII_TIMEOUT", 20)
 
     def _base_url_for_ambiente(self, ambiente: str) -> str:
-        return f"https://ecf.dgii.gov.do/{ambiente}"
+        return base_url_para_ambiente(ambiente)
 
     def _log(self, tipo, endpoint, *, http_status=None, request_xml="", response_xml="",
              exitoso=False, mensaje="", duracion_ms=None,
@@ -52,8 +56,19 @@ class DgiiClient:
         except Exception:
             pass
 
-    def _request(self, method, endpoint, headers=None, data=None):
-        url = f"{self.base_url}{endpoint}"
+    def _request(
+        self,
+        method,
+        endpoint,
+        headers=None,
+        data=None,
+        *,
+        tipo_operacion=DGIILog.TIPO_ENVIO,
+        url_override=None,
+    ):
+        # Garantía obligatoria: ninguna llamada HTTP sale sin pasar el candado.
+        asegurar_candado_ambiente()
+        url = url_override or f"{self.base_url}{endpoint}"
         start = datetime.now(tz=timezone.utc)
         try:
             response = requests.request(
@@ -64,8 +79,13 @@ class DgiiClient:
                 timeout=self.timeout,
             )
         except requests.RequestException as exc:
-            self._log("ENVIO_ECF", endpoint, mensaje=str(exc))
-            raise DgiiClientError(str(exc))
+            self._log(tipo_operacion, endpoint, mensaje=str(exc))
+            if self.ambiente == AMBIENTE_SIMULADO:
+                raise DgiiClientError(
+                    f"Error de conexión en modo simulado ({self.base_url}): "
+                    f"no hay servidor simulado disponible o no responde. Detalle: {exc}"
+                ) from exc
+            raise DgiiClientError(str(exc)) from exc
         duracion_ms = int((datetime.now(tz=timezone.utc) - start).total_seconds() * 1000)
         return response, duracion_ms
 
@@ -83,37 +103,69 @@ class DgiiClient:
         return self._autenticar()
 
     def _autenticar(self) -> str:
-        semilla_endpoint = "/Autenticacion/api/Autenticacion/Semilla"
-        response, duracion_ms = self._request("GET", semilla_endpoint)
+        method, semilla_endpoint, semilla_url = resolver_ruta_dgii(
+            "semilla", ambiente=self.ambiente
+        )
+        response, duracion_ms = self._request(
+            method,
+            semilla_endpoint,
+            tipo_operacion=DGIILog.TIPO_SEMILLA,
+            url_override=semilla_url,
+        )
         if response.status_code != 200:
-            self._log("OBTENER_SEMILLA", semilla_endpoint,
-                      http_status=response.status_code,
-                      request_xml=response.text, response_xml=response.text,
-                      exitoso=False, mensaje="Error semilla", duracion_ms=duracion_ms)
+            self._log(
+                DGIILog.TIPO_SEMILLA,
+                semilla_endpoint,
+                http_status=response.status_code,
+                request_xml=response.text,
+                response_xml=response.text,
+                exitoso=False,
+                mensaje="Error semilla",
+                duracion_ms=duracion_ms,
+            )
             raise DgiiClientError("Error obteniendo semilla DGII")
 
         semilla_xml = response.text
-        self._log("OBTENER_SEMILLA", semilla_endpoint,
-                  http_status=response.status_code,
-                  request_xml=semilla_xml, response_xml=response.text,
-                  exitoso=True, mensaje="Semilla OK", duracion_ms=duracion_ms)
+        self._log(
+            DGIILog.TIPO_SEMILLA,
+            semilla_endpoint,
+            http_status=response.status_code,
+            request_xml=semilla_xml,
+            response_xml=response.text,
+            exitoso=True,
+            mensaje="Semilla OK",
+            duracion_ms=duracion_ms,
+        )
 
         raise DgiiClientError("ValidarSemilla no implementado en dgii_client.py")
 
     def enviar_ecf(self, xml_firmado: bytes) -> dict:
         token = self._get_token()
-        endpoint = "/Recepcion/api/FacturasElectronicas"
+        method, endpoint, url = resolver_ruta_dgii(
+            "recepcion_ecf", ambiente=self.ambiente
+        )
         headers = {
             "Authorization": f"Bearer {token}",
             "Content-Type": "application/xml",
         }
-        response, duracion_ms = self._request("POST", endpoint, headers=headers, data=xml_firmado)
+        response, duracion_ms = self._request(
+            method,
+            endpoint,
+            headers=headers,
+            data=xml_firmado,
+            tipo_operacion=DGIILog.TIPO_ENVIO,
+            url_override=url,
+        )
         exitoso = response.status_code == 200
-        self._log("ENVIO_ECF", endpoint,
-                  http_status=response.status_code,
-                  request_xml=xml_firmado.decode(errors="ignore"),
-                  response_xml=response.text,
-                  exitoso=exitoso, duracion_ms=duracion_ms)
+        self._log(
+            DGIILog.TIPO_ENVIO,
+            endpoint,
+            http_status=response.status_code,
+            request_xml=xml_firmado.decode(errors="ignore"),
+            response_xml=response.text,
+            exitoso=exitoso,
+            duracion_ms=duracion_ms,
+        )
 
         if not exitoso:
             raise DgiiClientError(f"DGII envio e-CF fallo: {response.status_code}")
@@ -125,14 +177,28 @@ class DgiiClient:
 
     def consultar_estado(self, track_id: str) -> dict:
         token = self._get_token()
-        endpoint = f"/Consultas/api/Consultas/Estado/{track_id}"
+        method, endpoint, url = resolver_ruta_dgii(
+            "consulta_resultado",
+            ambiente=self.ambiente,
+            query_params={"trackid": track_id},
+        )
         headers = {"Authorization": f"Bearer {token}"}
-        response, duracion_ms = self._request("GET", endpoint, headers=headers)
+        response, duracion_ms = self._request(
+            method,
+            endpoint,
+            headers=headers,
+            tipo_operacion=DGIILog.TIPO_CONSULTA,
+            url_override=url,
+        )
         exitoso = response.status_code == 200
-        self._log("CONSULTA_ESTADO", endpoint,
-                  http_status=response.status_code,
-                  response_xml=response.text,
-                  exitoso=exitoso, duracion_ms=duracion_ms)
+        self._log(
+            DGIILog.TIPO_CONSULTA,
+            endpoint,
+            http_status=response.status_code,
+            response_xml=response.text,
+            exitoso=exitoso,
+            duracion_ms=duracion_ms,
+        )
         if not exitoso:
             raise DgiiClientError(f"DGII consulta estado fallo: {response.status_code}")
         return {

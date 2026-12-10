@@ -1,6 +1,16 @@
 # Estado de Ejecución — DerejFactAPI
-> Actualizado: 21 de noviembre de 2026
+> Actualizado: 9 de diciembre de 2026
 > Referencia: `docs/ejecucion.md` v2.6.0
+
+---
+
+## Alcance de trabajo actual
+
+> Restricción operativa vigente para el desarrollo actual en DGII:
+
+- **Apps permitidas:** `dgii`, `comprobantes`, `sequences` y, de `empresas`, únicamente lo relacionado con DGII (`ambiente`, certificados digitales, `TokenDGII`).
+- **Apps prohibidas (no leer ni modificar):** `api_keys`, `audit`, `clientes`, `pagos`, `subscriptions`, `users` y `webhooks`.
+- **Regla de escalamiento:** si una tarea exige leer o modificar cualquiera de las apps prohibidas, detenerse y consultar antes de continuar.
 
 ---
 
@@ -108,7 +118,16 @@
   - [x] F1.9 Estados de envío: preparar antes de `ENVIADO`, guardas de doble envío e
         `INCIERTO`, timeout → `INCIERTO` (commit final F1)
 - [x] F3 Firma en perfil DGII (`docs/feature/003-firma-perfil-dgii.md`)
-- [ ] F4 Autenticación (Semilla → ValidarSemilla)
+- [x] **004 Ambientes DGII, rutas y candado de instancia** (`docs/feature/004-ambientes-dgii.md`)
+  - [x] 004.1 `DGII_AMBIENTE` (default `"simulado"` solo dev/tests, obligatoria en producción) + `DGII_SIMULADO_URL` loopback (`127.0.0.1` o `localhost`) validada sin BD en `ready()`
+  - [x] 004.2 Mapa centralizado de rutas DGII (confirmadas, `consultaestado`/`consultatrackids` bloqueadas como pendientes OpenAPI, reserva `recepcionfc` para F7, capitalización centralizada)
+  - [x] 004.3 Modelos `EstadoAmbienteDGII`, `HistorialCambioAmbienteDGII` y `DGIILog.ambiente` (`+simulado`) con migración `dgii/0004`
+  - [x] 004.4 Candado por clase con caché por proceso, garantía antes de cualquier HTTP, system check + hooks `wsgi`/`celery`, y comando `cambiar_ambiente_dgii` (`--confirmar`, `--motivo`, desactivación de tokens, advertencia)
+  - [x] 004.5 `DgiiClient` y `dgii/services.py` desacoplados de `Empresa.ambiente`, validación de `Comprobante.ambiente` y error claro en `simulado` sin servidor
+  - [x] 004.6 `Comprobante.ambiente` + migración `0013` (`ADD COLUMN ... DEFAULT` + `DROP DEFAULT` + `reverse_sql`) + protección fiscal en `save()` + read-only API/Admin
+  - [x] 004.7 `Empresa.ambiente` solo lectura (DRF ignora en silencio) y obsoleto; `Secuencial` aislado solo por BD
+  - [x] 004.8 Tests en rojo primero, implementación, suite completa, `makemigrations --check` y `manage.py check` en verde
+- [ ] F4 Autenticación (Semilla → ValidarSemilla) + corrección `TokenDGII` (`UniqueConstraint` parcial con `condition=Q(activo=True)`)
 - [ ] F5 Recepción y consulta
 - [ ] F6 Cierre (QR/timbre, hardening de certificados)
 
@@ -194,6 +213,17 @@
 > - **Verificación independiente:** `lxml` C14N y `xmlsec` comparten `libxml2` (mientras
 >   `cryptography` verifica RSA-SHA256/SHA-256 con OpenSSL). `signxml` queda en
 >   `requirements-dev.txt` como dependencia opcional de desarrollo (no en producción).
+>
+> **Gaps y riesgos 004 (Ambientes DGII y candado):**
+> - **Trigger SQL `0009` (`prevent_comprobante_update`):** queda pendiente como gap añadir
+>   `OLD.ambiente IS DISTINCT FROM NEW.ambiente` al trigger de PostgreSQL en una migración
+>   futura; en 004 la protección de `ambiente` se implementa en `Comprobante.save()`.
+> - **F4 (`TokenDGII`):** la corrección de `unique_together = [("empresa", "ambiente", "activo")]`
+>   por un `UniqueConstraint` parcial (`activo=True`) NO va en 004: queda asignada a **F4**.
+> - **Sandbox TesteCF (capitalización y rutas):** la capitalización de rutas DGII queda
+>   centralizada en un solo módulo y registrada como riesgo a verificar en sandbox `testecf`.
+>   Las operaciones `consultaestado` y `consultatrackids` quedan registradas como pendientes
+>   de confirmar con el OpenAPI oficial de DGII y fallan explícitamente si se invocan.
 
 ### Fase 3 — Deuda Técnica
 - ✅ 3.1 `CleanModelSerializer` con `partial=True`
@@ -269,3 +299,5 @@ Estas discrepancias quedan documentadas en `docs/studio.md` (§13 y §14) como d
 | 2026-12-08 | DGII e-CF | F3 (docs) | Creado `docs/feature/003-firma-perfil-dgii.md` en rama `feat/dgii-f3-firma-xml` |
 | 2026-12-08 | DGII e-CF | F3 (cierre) | Firma XMLDSig en perfil DGII (`C14N` inclusivo, `URI=""`, `RSA-SHA256`, `ns="ds"`, XML compacto), `Comprobante.fecha_hora_firma` + migración `0012`, `.p12` y PIN solo en memoria, validación RSA >= 2048 y vigencia X.509, correspondencia X.509 embebido vs `certificado_usado`, `CodigoSeguridad` base64 estándar, reutilización en reintentos verificando `xml_hash`, verificación independiente (`lxml` C14N + `cryptography`), tests con autofirmados en memoria y reactivación E31/E32/E34. Suite: **306 passed** (0 skipped); `makemigrations --check` limpio |
 | 2026-12-09 | DGII e-CF | F3 (ajuste) | Validación obligatoria (sin saltos silenciosos) de `<ds:X509Certificate>` y `<ds:SignatureValue>` en `_preparar_envio`, adaptación de 5 mocks con fixture E31 firmado en `conftest.py`, 2 tests nuevos de ausencia de X.509/`SignatureValue`, y creación de `requirements-dev.txt` (`signxml`). Suite: **308 passed** (0 skipped); `makemigrations --check` limpio |
+| 2026-12-09 | DGII e-CF | 004 (docs) | Creado `docs/feature/004-ambientes-dgii.md` y actualizado `docs/estado.md` con la sección "Alcance de trabajo actual", reglas de `DGII_AMBIENTE`/`DGII_SIMULADO_URL`, mapa de rutas, candado por clase, `Comprobante.ambiente`, `Empresa.ambiente` obsoleto y gaps (`0009`, `TokenDGII` en F4, OpenAPI/capitalización) |
+| 2026-12-10 | DGII e-CF | 004 (cierre) | Implementados `DGII_AMBIENTE` (default `"simulado"` solo dev/tests, obligatoria en producción), validación loopback de `DGII_SIMULADO_URL`, mapa centralizado de rutas, candado `EstadoAmbienteDGII` + `HistorialCambioAmbienteDGII` (append-only en `dgii`), caché por proceso, system check + hooks `wsgi`/`celery`, comando `cambiar_ambiente_dgii`, `Comprobante.ambiente` + migración `0013` (`ADD COLUMN ... DEFAULT` + `DROP DEFAULT` + `reverse_sql`), y `Empresa.ambiente` obsoleto/solo lectura. Suite: **364 passed** (56 nuevos sobre baseline 308), `makemigrations --check` y `manage.py check` limpios |

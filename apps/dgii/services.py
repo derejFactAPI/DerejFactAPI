@@ -15,6 +15,11 @@ from comprobantes.models import Comprobante, ComprobanteEvento
 from empresas.models import Empresa
 from sequences.services import obtener_proximo_encf
 
+from dgii.exceptions import CandadoAmbienteError
+from dgii.utils.ambientes import (
+    asegurar_candado_ambiente,
+    resolver_ruta_dgii,
+)
 from dgii.utils.dgii_client import DgiiClient, DgiiClientError
 from dgii.utils.xml_builder import build_ecf_xml
 from dgii.utils.xml_signer import (
@@ -44,6 +49,17 @@ def validar_reglas_de_envio(comprobante: Comprobante) -> None:
             "Los e-CF tipo 32 con monto total menor a RD$250,000.00 deben emitirse "
             "como RFCE (F7). Envío bloqueado; no se firmó ni se contactó a DGII."
         )
+
+
+def _validar_comprobante_en_ambiente(comprobante: Comprobante) -> str:
+    """Verifica candado de instancia y pertenencia del comprobante al ambiente activo."""
+    ambiente_activo = asegurar_candado_ambiente()
+    if comprobante.ambiente != ambiente_activo:
+        raise CandadoAmbienteError(
+            f"El comprobante {comprobante.id} pertenece al ambiente '{comprobante.ambiente}', "
+            f"incompatible con la instancia actual ('{ambiente_activo}')."
+        )
+    return ambiente_activo
 
 
 def _crear_evento(comprobante, estado_anterior, estado_nuevo, mensaje=""):
@@ -304,8 +320,8 @@ def emitir_ecf(comprobante_id: str, forzar_reintento=False) -> Comprobante:
             ):
                 return comprobante
 
-            # Se valida antes de mutar cualquier estado: un envío bloqueado no debe
-            # dejar el comprobante marcado como ENVIADO ni generar un evento de fallo.
+            # Se valida candado y reglas antes de mutar cualquier estado.
+            _validar_comprobante_en_ambiente(comprobante)
             validar_reglas_de_envio(comprobante)
 
             if not comprobante.encf:
@@ -331,7 +347,7 @@ def emitir_ecf(comprobante_id: str, forzar_reintento=False) -> Comprobante:
 
             _crear_evento(comprobante, estado_anterior,
                           comprobante.estado, "Inicio de envio DGII")
-    except EnvioE32NoPermitidoError:
+    except (EnvioE32NoPermitidoError, CandadoAmbienteError):
         raise
     except Exception as exc:
         _registrar_fallo_preparacion(comprobante_id, exc)
@@ -397,12 +413,14 @@ def emitir_ecf(comprobante_id: str, forzar_reintento=False) -> Comprobante:
 
 def _crear_dgiilog_envio(comprobante, track_id, estado_final):
     from dgii.models import DGIILog
+    ambiente_activo = asegurar_candado_ambiente()
+    _, endpoint, _ = resolver_ruta_dgii("recepcion_ecf", ambiente=ambiente_activo)
     DGIILog.objects.create(
         empresa=comprobante.empresa,
         comprobante=comprobante,
-        ambiente=comprobante.empresa.ambiente or "",
+        ambiente=ambiente_activo,
         tipo_operacion="ENVIO_ECF",
-        endpoint="/Recepcion/api/FacturasElectronicas",
+        endpoint=endpoint,
         estado_respuesta=estado_final or "",
         codigo_dgii=track_id[:50],
         exitoso=estado_final == "ACEPTADO",
@@ -455,6 +473,7 @@ def marcar_error_tecnico(comprobante_id: str, error: str):
 def consultar_estado(comprobante_id: str) -> Comprobante:
     comprobante = Comprobante.objects.select_related(
         "empresa").get(pk=comprobante_id)
+    ambiente_activo = _validar_comprobante_en_ambiente(comprobante)
     if not comprobante.track_id_dgii:
         return comprobante
 
@@ -473,11 +492,17 @@ def consultar_estado(comprobante_id: str) -> Comprobante:
                       comprobante.estado_dgii, "Consulta estado DGII")
 
     from dgii.models import DGIILog
+    _, endpoint, _ = resolver_ruta_dgii(
+        "consulta_resultado",
+        ambiente=ambiente_activo,
+        query_params={"trackid": comprobante.track_id_dgii},
+    )
     DGIILog.objects.create(
         empresa=comprobante.empresa,
         comprobante=comprobante,
-        ambiente=comprobante.empresa.ambiente or "",
+        ambiente=ambiente_activo,
         tipo_operacion="CONSULTA_ESTADO",
+        endpoint=endpoint,
         estado_respuesta=estado,
         exitoso=estado == "ACEPTADO",
     )

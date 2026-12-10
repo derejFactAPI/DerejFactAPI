@@ -47,7 +47,7 @@ class ComprobanteReadSerializer(serializers.ModelSerializer):
             "condicion_pago", "monto_gravado", "monto_exento", "monto_itbis",
             "monto_impuesto_adicional", "monto_total", "monto_avance_pago",
             "saldo_anterior", "valor_pagar", "indicador_monto_gravado",
-            "estado", "estado_dgii", "track_id_dgii", "codigo_seguridad_dgii",
+            "estado", "estado_dgii", "ambiente", "track_id_dgii", "codigo_seguridad_dgii",
             "fecha_hora_firma",
             "impresion_url", "qr_data", "ncf_modificado", "codigo_modificacion",
             "razon_modificacion", "subtotal", "descuento", "observaciones",
@@ -98,7 +98,7 @@ class ComprobanteCreateSerializer(serializers.ModelSerializer):
         fields = "__all__"
         read_only_fields = [
             "id", "empresa", "paquete", "rnc_emisor", "encf",
-            "estado", "estado_dgii", "celery_task_id",
+            "estado", "estado_dgii", "ambiente", "celery_task_id",
             "creado_at", "actualizado_at",
             "codigo_seguridad_dgii", "fecha_hora_firma", "xml_path", "xml_hash", "xml_version",
             "valor_pagar", "track_id_dgii", "idempotency_key",
