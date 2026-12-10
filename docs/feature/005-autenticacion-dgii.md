@@ -57,7 +57,8 @@ Cerrar el ciclo de autenticación contra la DGII (`GET semilla → firma XMLDSig
      - Si coinciden (`activo.pk == token_usado_id`), se invalida únicamente ese token y se autentica uno nuevo.
 4. **Firma de semilla sin mutar estructura:**
    - La semilla devuelta por `GET /autenticacion/api/autenticacion/semilla` se firma sobre los bytes exactos recibidos (`URI=""`, `C14N` inclusivo, `RSA-SHA256`, `SHA-256`, `ENVELOPED`, `ns="ds"`, `<ds:X509Certificate>`), **sin** insertar `<FechaHoraFirma>`, sin reconstruir nodos y sin re-serializar tras firmar.
-   - **Fuente de referencia del perfil de semilla:** portal técnico de documentación e-CF DGII (`https://dgii.gov.do/cicloContribuyente/facturacion/comprobantesFiscalesElectronicosE-CF/Paginas/documentacionSobreE-CF.aspx`, carpeta `Documentación Técnica (XSD)/Semilla v.1.0.xsd`) y documentación de integración e-CF DGII (endpoint `ValidarSemilla` `multipart/form-data`, campo `xml`, firma XMLDSig enveloped `URI=""` con `SHA-256`). Sujeto a confirmación final con el archivo `Semilla v.1.0.xsd` descargado y prueba en sandbox `testecf`.
+   - **Fuente exacta del perfil:** documento oficial **`Semilla v.1.0.xsd`**, publicado por la DGII en la carpeta **`Documentación Técnica (XSD)`** del portal e-CF: `https://dgii.gov.do/cicloContribuyente/facturacion/comprobantesFiscalesElectronicosE-CF/Paginas/documentacionSobreE-CF.aspx` (sección de documentación técnica e-CF). Complementado con la guía de integración oficial del endpoint `ValidarSemilla` (`multipart/form-data`, campo `xml`, firma XMLDSig enveloped `URI=""` con `SHA-256`).
+   - **RIESGO DE SANDBOX (hasta confirmarlo con el XSD y la guía oficial):** el perfil **sin `<FechaHoraFirma>`** no se asume definitivo. Debe verificarse contra la estructura real de `Semilla v.1.0.xsd` y contra una respuesta aceptada del sandbox `testecf` antes de dar el perfil por confirmado.
 5. **Seguridad y redacción en `DGIILog`:**
    - `TokenDGII.token_cifrado` siempre cifrado con Fernet (`empresas.crypto`).
    - El `.p12` y el PIN solo viven en memoria durante la firma.
@@ -115,18 +116,19 @@ Ninguno externo. El flujo de autenticación DGII es interno a `DgiiClient`.
 ## Checklist
 
 - [x] F4.0 (Bloque 1) Documentación en `docs/feature/005-autenticacion-dgii.md` y corrección de baseline (`366 passed`) en `docs/estado.md`.
-- [ ] F4.1 (Bloque 2) Migración `empresas/0005` (`UniqueConstraint` parcial `activo=True` + `"simulado"`, reversa simétrica) y conservación de historial en `cambiar_ambiente_instancia()`.
-- [ ] F4.2 (Bloque 2) Helper compartido `apps/dgii/utils/certificados.py` sin romper `services.py`.
-- [ ] F4.3 (Bloque 2) `DgiiClient`: concurrencia con `pg_advisory_xact_lock`, margen contra `expira_at`, refresh único en `401` comparando `id` del token, parseo multipart/JSON+XML y redacción de token en `DGIILog` + corrección `OBTENER_SEMILLA`.
-- [ ] F4.4 (Bloque 2) Tests en rojo y luego en verde para migración, concurrencia multi-hilo, `401` con token reemplazado y redacción de logs.
+- [x] F4.1 (Bloque 2) Migración `empresas/0005` (`UniqueConstraint` parcial `activo=True` + `"simulado"`, reversa simétrica) y conservación de historial en `cambiar_ambiente_instancia()`.
+- [x] F4.2 (Bloque 2) Helper compartido `apps/dgii/utils/certificados.py` sin romper `services.py`.
+- [x] F4.3 (Bloque 2) `DgiiClient`: concurrencia con `pg_advisory_xact_lock`, margen contra `expira_at`, refresh único en `401` comparando `id` del token, parseo multipart/JSON+XML y redacción de token en `DGIILog` + corrección `OBTENER_SEMILLA`.
+- [x] F4.4 (Bloque 2) Tests: **11 failed en rojo → 11 passed en verde** (migración, concurrencia multi-hilo, `401` con token reemplazado y redacción de logs).
 - [ ] F4.5 (Bloque 3 — pendiente XSD oficial) Vendorización de `semilla-v1.0.xsd`, `validar_semilla()`, firma de semilla sin `<FechaHoraFirma>` en `xml_signer.py`, simulador `tests/dgii/simulador.py` y tests HTTP reales.
 
 ## Gaps
 
 - **Bloqueante externo para Bloque 3:** archivo oficial `Semilla v.1.0.xsd` pendiente de descarga vía navegador en `apps/dgii/schemas/originales/semilla-v1.0.xsd` (WAF de `dgii.gov.do` responde 403 a `curl`).
-- **Sandbox `testecf`:** validar perfil de firma de semilla, `expira`/`expedido` TZ, `filename` multipart y `Content-Type` de respuesta.
+- **Sandbox `testecf`:** validar perfil de firma de semilla (incluido si `<FechaHoraFirma>` es exigido u omitido), `expira`/`expedido` TZ, `filename` multipart (`semilla.xml`) y `Content-Type` de respuesta.
 - **Consistencia de simulador:** `verify_xml()` comprueba consistencia interna con la misma librería de firma; no sustituye la prueba en sandbox `testecf`.
+- **Tests ajenos con `patch()`:** no existían parches a `_get_certificado_activo`, `_cargar_p12_bytes` ni `_get_cert_pin` en la suite; no fue necesario editar tests de otros bloques.
 
 ## Estado
 
-Bloque 1 (documentación) creado en rama `feat/dgii-f4-autenticacion`. Pendiente Bloque 2 (sin dependencia de `semilla-v1.0.xsd`) y espera de `apps/dgii/schemas/originales/semilla-v1.0.xsd` para Bloque 3.
+Bloque 1 (documentación) y Bloque 2 (sin dependencia de `semilla-v1.0.xsd`) completados en la rama `feat/dgii-f4-autenticacion`, creada sobre `development` en `bd5e681`. Suite completa: **377 passed** (baseline **366** + 11 nuevos). `makemigrations --check --dry-run` y `manage.py check` limpios. Pendiente Bloque 3 hasta que `apps/dgii/schemas/originales/semilla-v1.0.xsd` esté en el repositorio.

@@ -129,10 +129,10 @@
   - [x] 004.8 Tests en rojo primero, implementación, suite completa, `makemigrations --check` y `manage.py check` en verde
 - [ ] **F4 Autenticación (`Semilla → Firma → ValidarSemilla → TokenDGII`)** (`docs/feature/005-autenticacion-dgii.md`)
   - [x] F4.0 (Bloque 1) Documentación y corrección de baseline (`366 passed`)
-  - [ ] F4.1 (Bloque 2) Migración `empresas/0005` (`UniqueConstraint` parcial `activo=True` + `"simulado"`) y conservación de historial en `cambiar_ambiente_instancia()`
-  - [ ] F4.2 (Bloque 2) Helper compartido `apps/dgii/utils/certificados.py`
-  - [ ] F4.3 (Bloque 2) `DgiiClient`: `pg_advisory_xact_lock`, margen contra `expira_at`, refresh `401` por `id` de token y redacción de `DGIILog`
-  - [ ] F4.4 (Bloque 2) Tests en rojo y verde de migración, concurrencia multi-hilo, `401` y redacción
+  - [x] F4.1 (Bloque 2) Migración `empresas/0005` (`UniqueConstraint` parcial `activo=True` + `"simulado"`) y conservación de historial en `cambiar_ambiente_instancia()`
+  - [x] F4.2 (Bloque 2) Helper compartido `apps/dgii/utils/certificados.py`
+  - [x] F4.3 (Bloque 2) `DgiiClient`: `pg_advisory_xact_lock`, margen contra `expira_at`, refresh `401` por `id` de token y redacción de `DGIILog`
+  - [x] F4.4 (Bloque 2) Tests en rojo (`11 failed`) y verde (`11 passed`) de migración, concurrencia multi-hilo, `401` y redacción
   - [ ] F4.5 (Bloque 3 — pendiente `semilla-v1.0.xsd`) XSD semilla, firma sin `FechaHoraFirma` y simulador local `tests/dgii/simulador.py`
 - [ ] F5 Recepción y consulta
 - [ ] F6 Cierre (QR/timbre, hardening de certificados)
@@ -308,3 +308,4 @@ Estas discrepancias quedan documentadas en `docs/studio.md` (§13 y §14) como d
 | 2026-12-09 | DGII e-CF | 004 (docs) | Creado `docs/feature/004-ambientes-dgii.md` y actualizado `docs/estado.md` con la sección "Alcance de trabajo actual", reglas de `DGII_AMBIENTE`/`DGII_SIMULADO_URL`, mapa de rutas, candado por clase, `Comprobante.ambiente`, `Empresa.ambiente` obsoleto y gaps (`0009`, `TokenDGII` en F4, OpenAPI/capitalización) |
 | 2026-12-10 | DGII e-CF | 004 (cierre) | Implementados `DGII_AMBIENTE` (default `"simulado"` solo dev/tests, obligatoria en producción), validación loopback de `DGII_SIMULADO_URL`, mapa centralizado de rutas, candado `EstadoAmbienteDGII` + `HistorialCambioAmbienteDGII` (append-only en `dgii`), caché por proceso, system check + hooks `wsgi`/`celery`, comando `cambiar_ambiente_dgii`, `Comprobante.ambiente` + migración `0013` (`ADD COLUMN ... DEFAULT` + `DROP DEFAULT` + `reverse_sql`), y `Empresa.ambiente` obsoleto/solo lectura. Suite final tras commit de cierre `78530f3`: **366 passed** (baseline 308 + 58 nuevos), `makemigrations --check` y `manage.py check` limpios |
 | 2026-12-10 | DGII e-CF | F4 (Bloque 1) | Creado `docs/feature/005-autenticacion-dgii.md` y actualizado `docs/estado.md` con el plan de F4 y baseline corregido (**366 passed**) |
+| 2026-12-10 | DGII e-CF | F4 (Bloque 2) | Migración `empresas/0005` (`UniqueConstraint` parcial `activo=True` + `"simulado"`, defensiva y reversa simétrica), historial de tokens conservado en `cambiar_ambiente_instancia`, helper `dgii/utils/certificados.py`, `DgiiClient` con `pg_advisory_xact_lock` por `(empresa, ambiente)` sin bloquear `Empresa`, refresh único en `401` comparando el `id` del token usado, `expira`/`expedido` naive → UTC, `DGIILog` de semilla con request vacío y respuesta cifrada, y token redactado en `ValidarSemilla`. Tests: **11 failed → 11 passed**. Suite: **377 passed** (baseline 366 + 11 nuevos); `makemigrations --check` y `manage.py check` limpios |
