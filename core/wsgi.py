@@ -20,6 +20,11 @@ os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'core.settings.production')
 
 application = get_wsgi_application()
 
+# Verificar candado de ambiente DGII al arrancar Gunicorn (aborta si hay incompatibilidad).
+from dgii.utils.ambientes import verificar_candado_en_arranque  # noqa: E402
+
+verificar_candado_en_arranque()
+
 # Sentry init DESPUÉS de que Django está completamente configurado
 from django.conf import settings  # noqa: E402
 

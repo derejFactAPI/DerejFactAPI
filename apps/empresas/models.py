@@ -58,6 +58,9 @@ class Empresa(models.Model):
     nombre_comercial = models.CharField(max_length=255, blank=True)
 
     # Configuración DGII
+    # OBSOLETO / SOLO LECTURA: el ambiente DGII ahora es único por instancia
+    # (`settings.DGII_AMBIENTE` + candado en BD). El código de `dgii` ignora este campo;
+    # se conserva sin migración destructiva por compatibilidad.
     ambiente = models.CharField(max_length=20, choices=AMBIENTES, default=AMBIENTE_TEST)
     estado = models.CharField(max_length=30, choices=ESTADOS, default=ESTADO_PENDIENTE)
     activa = models.BooleanField(default=True)

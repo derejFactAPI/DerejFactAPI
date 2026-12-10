@@ -45,6 +45,12 @@ class TestEstadoDGIIMachine(TestCase):
     def test_enviado_a_rechazado(self):
         assert self._validar("ENVIADO", "RECHAZADO")
 
+    def test_enviado_a_error_red(self):
+        assert self._validar("ENVIADO", "ERROR_RED")
+
+    def test_enviado_a_incierto(self):
+        assert self._validar("ENVIADO", "INCIERTO")
+
     def test_en_proceso_a_aceptado(self):
         assert self._validar("EN_PROCESO", "ACEPTADO")
 
@@ -55,6 +61,8 @@ class TestEstadoDGIIMachine(TestCase):
         assert self._validar("EN_PROCESO", "RECHAZADO")
 
     def test_incierto_a_enviado(self):
+        # Solo lo usa aplicar_resultado_dgii tras una consulta que confirma que el
+        # e-NCF existe en DGII. emitir_ecf() nunca reenvía desde INCIERTO.
         assert self._validar("INCIERTO", "ENVIADO")
 
     def test_incierto_a_error_red(self):
@@ -340,7 +348,7 @@ class TestReintentarEndpoint(TestCase):
         self.client = APIClient()
         self.client.credentials(HTTP_AUTHORIZATION=f"Api-Key {self.token}")
 
-    def test_reintentar_desde_contingencia_pasa_a_enviado(self):
+    def test_reintentar_desde_contingencia_no_marca_enviado_antes_de_preparar(self):
         from unittest.mock import MagicMock
 
         c = Comprobante.objects.create(
@@ -361,8 +369,49 @@ class TestReintentarEndpoint(TestCase):
 
         self.assertEqual(resp.status_code, 202)
         c.refresh_from_db()
-        self.assertEqual(c.estado_dgii, Comprobante.ESTADO_DGII_ENVIADO)
+        # El reintento ya no adelanta ENVIADO: la tarea lo marca recién después de
+        # preparar el XML. Si la preparación falla, el comprobante sigue reintentable.
+        self.assertEqual(c.estado_dgii, Comprobante.ESTADO_DGII_CONTINGENCIA)
         self.assertEqual(c.celery_task_id, "task-123")
+
+    def test_no_reintenta_desde_incierto(self):
+        c = Comprobante.objects.create(
+            empresa=self.empresa,
+            tipo_ecf=31,
+            rnc_emisor=self.empresa.rnc,
+            monto_total=1180,
+            estado=Comprobante.ESTADO_EMITIDO,
+            estado_dgii=Comprobante.ESTADO_DGII_INCIERTO,
+        )
+
+        with patch("comprobantes.views.reintentar_envio_ecf.delay") as delay:
+            resp = self.client.post(f"/api/v1/comprobantes/{c.id}/reintentar/")
+
+        self.assertEqual(resp.status_code, 400)
+        delay.assert_not_called()
+        c.refresh_from_db()
+        self.assertEqual(c.estado_dgii, Comprobante.ESTADO_DGII_INCIERTO)
+
+    def test_puede_reintentarse_excluye_incierto(self):
+        c_incierto = Comprobante(
+            empresa=self.empresa,
+            tipo_ecf=31,
+            rnc_emisor=self.empresa.rnc,
+            monto_total=1180,
+            estado=Comprobante.ESTADO_CONTINGENCIA,
+            estado_dgii=Comprobante.ESTADO_DGII_INCIERTO,
+        )
+        c_contingencia = Comprobante(
+            empresa=self.empresa,
+            tipo_ecf=31,
+            rnc_emisor=self.empresa.rnc,
+            monto_total=1180,
+            estado=Comprobante.ESTADO_CONTINGENCIA,
+            estado_dgii=Comprobante.ESTADO_DGII_CONTINGENCIA,
+        )
+
+        self.assertFalse(c_incierto.puede_reintentarse)
+        self.assertTrue(c_contingencia.puede_reintentarse)
 
 
 class TestInmutabilidadComprobantes(TestCase):

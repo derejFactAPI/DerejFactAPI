@@ -25,10 +25,15 @@ class CrearApiKeyForm(forms.Form):
     )
     scopes = forms.MultipleChoiceField(
         choices=[
-            ("comprobantes:crear", "Emitir comprobantes"),
+            ("comprobantes:crear", "Crear comprobantes"),
             ("comprobantes:consultar", "Consultar comprobantes"),
+            ("comprobantes:modificar", "Modificar comprobantes en borrador"),
+            ("comprobantes:emitir", "Emitir comprobantes"),
+            ("comprobantes:reintentar", "Reintentar envíos a DGII"),
+            ("comprobantes:consultar_dgii", "Consultar estado en DGII"),
             ("comprobantes:anular", "Anular comprobantes"),
             ("secuenciales:consultar", "Consultar secuenciales"),
+            ("empresa:onboarding", "Onboarding de secuencias"),
         ],
         widget=forms.CheckboxSelectMultiple,
         label='Permisos (scopes)'

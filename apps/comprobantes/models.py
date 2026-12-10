@@ -25,6 +25,7 @@ from django.db import models
 from django.core.exceptions import ValidationError
 from django.utils import timezone
 
+from dgii.utils.ambientes import AMBIENTES_DGII_CHOICES, get_dgii_ambiente
 from sequences.models import TIPOS_ECF, TIPO_ECF_CHOICES
 
 # Tipos e-CF habilitados en Fase 1 (MVP)
@@ -159,6 +160,12 @@ class Comprobante(models.Model):
     )
 
     # Respuesta DGII
+    ambiente = models.CharField(
+        max_length=20,
+        choices=AMBIENTES_DGII_CHOICES,
+        default=get_dgii_ambiente,
+        help_text="Ambiente DGII de la instancia en que se creó/emitió el comprobante.",
+    )
     estado = models.CharField(max_length=15, choices=ESTADOS, default=ESTADO_BORRADOR)
     estado_dgii = models.CharField(
         max_length=25, choices=ESTADOS_DGII_CHOICES, default=ESTADO_DGII_SIN_ENVIAR,
@@ -166,6 +173,11 @@ class Comprobante(models.Model):
     celery_task_id = models.CharField(max_length=255, blank=True)
     track_id_dgii = models.CharField(max_length=255, blank=True)
     codigo_seguridad_dgii = models.CharField(max_length=255, blank=True)
+    fecha_hora_firma = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="Fecha y hora exacta inyectada en <FechaHoraFirma> al firmar el e-CF.",
+    )
     mensajes_dgii = models.JSONField(
         default=list,
         blank=True,
@@ -278,9 +290,11 @@ class Comprobante(models.Model):
 
     TRANSICIONES_ESTADO_DGII = {
         "SIN_ENVIAR":           {"ENVIADO", "INCIERTO", "ERROR_RED", "CONTINGENCIA"},
-        "ENVIADO":              {"EN_PROCESO", "ACEPTADO", "ACEPTADO_CONDICIONAL", "RECHAZADO"},
+        "ENVIADO":              {"EN_PROCESO", "ACEPTADO", "ACEPTADO_CONDICIONAL", "RECHAZADO", "ERROR_RED", "INCIERTO"},
         "EN_PROCESO":           {"EN_PROCESO", "ACEPTADO", "ACEPTADO_CONDICIONAL", "RECHAZADO"},
-        "INCIERTO":             {"ENVIADO", "ERROR_RED"},  # solo tras consulta
+        # Salidas solo como resultado de una consulta. emitir_ecf() nunca reenvía
+        # desde INCIERTO: exige consultar primero.
+        "INCIERTO":             {"ENVIADO", "ERROR_RED"},
         "ERROR_RED":            {"ENVIADO", "INCIERTO", "CONTINGENCIA"},
         "CONTINGENCIA":         {"ENVIADO", "INCIERTO"},
         "RECHAZADO":            {"ENVIADO"},  # # VERIFICAR: regla del e-NCF tras rechazo según normativa DGII
@@ -315,7 +329,7 @@ class Comprobante(models.Model):
             try:
                 original = Comprobante.objects.values(
                     "estado", "estado_dgii", "encf", "tipo_ecf", "empresa_id",
-                    "monto_total", "monto_gravado", "monto_exento", "monto_itbis"
+                    "ambiente", "monto_total", "monto_gravado", "monto_exento", "monto_itbis"
                 ).get(pk=self.pk)
                 if original["estado"] in {self.ESTADO_ACEPTADO, self.ESTADO_ANULADO}:
                     raise ValidationError(
@@ -327,6 +341,7 @@ class Comprobante(models.Model):
                         self.encf != original["encf"]
                         or self.tipo_ecf != original["tipo_ecf"]
                         or self.empresa_id != original["empresa_id"]
+                        or self.ambiente != original["ambiente"]
                         or self.monto_total != original["monto_total"]
                         or self.monto_gravado != original["monto_gravado"]
                         or self.monto_exento != original["monto_exento"]
@@ -461,6 +476,8 @@ class Comprobante(models.Model):
 
     @property
     def puede_reintentarse(self):
+        if self.estado_dgii == self.ESTADO_DGII_INCIERTO:
+            return False
         return self.estado in {
             self.ESTADO_RECHAZADO,
             self.ESTADO_ERROR,
@@ -494,6 +511,13 @@ class ComprobanteDetalle(models.Model):
         default=1,
     )
     nombre_item = models.CharField(max_length=200, default="")
+    indicador_bien_servicio = models.PositiveSmallIntegerField(
+        choices=[
+            (1, "Bien"),
+            (2, "Servicio"),
+        ],
+        help_text="DGII: 1 = Bien, 2 = Servicio. Requerido en el XML.",
+    )
     unidad_medida = models.PositiveSmallIntegerField(default=1)
     cantidad = models.DecimalField(max_digits=14, decimal_places=4, default=0)
     precio_unitario_item = models.DecimalField(max_digits=14, decimal_places=4, default=0)

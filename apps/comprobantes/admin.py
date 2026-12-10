@@ -14,12 +14,12 @@ class EventoInline(admin.TabularInline):
 
 @admin.register(Comprobante)
 class ComprobanteAdmin(admin.ModelAdmin):
-    list_display = ['encf', 'empresa', 'tipo_ecf', 'monto_total', 'estado', 'fecha_emision']
-    list_filter = ['estado', 'tipo_ecf', 'empresa']
+    list_display = ['encf', 'empresa', 'ambiente', 'tipo_ecf', 'monto_total', 'estado', 'fecha_emision']
+    list_filter = ['estado', 'ambiente', 'tipo_ecf', 'empresa']
     search_fields = ['encf', 'empresa__rnc', 'rnc_comprador']
     readonly_fields = [
-        'id', 'encf', 'rnc_emisor', 'codigo_seguridad_dgii',
-        'track_id_dgii', 'xml_hash', 'subtotal', 'descuento',
+        'id', 'encf', 'rnc_emisor', 'ambiente', 'codigo_seguridad_dgii',
+        'fecha_hora_firma', 'track_id_dgii', 'xml_hash', 'subtotal', 'descuento',
         'creado_at', 'actualizado_at',
     ]
     fieldsets = (
@@ -40,8 +40,8 @@ class ComprobanteAdmin(admin.ModelAdmin):
             'classes': ('collapse',),
         }),
         ('DGII', {
-            'fields': ('track_id_dgii', 'codigo_seguridad_dgii',
-                       'xml_path', 'xml_hash', 'xml_version'),
+            'fields': ('ambiente', 'track_id_dgii', 'codigo_seguridad_dgii',
+                       'fecha_hora_firma', 'xml_path', 'xml_hash', 'xml_version'),
         }),
         ('Metadata', {
             'fields': ('idempotency_key', 'paquete', 'certificado_usado',

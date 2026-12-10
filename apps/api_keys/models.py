@@ -14,6 +14,7 @@ SEGURIDAD:
 - Límite máximo de keys por empresa para prevenir abuso.
 """
 import hashlib
+import hmac
 import ipaddress
 import secrets
 import uuid
@@ -176,18 +177,31 @@ class ApiKey(models.Model):
     def verificar(cls, token: str):
         """
         Busca y retorna la ApiKey correspondiente al token dado.
-        Retorna None si no existe, está revocada o expirada.
+        Retorna None si no existe, está revocada, expirada o su empresa está inactiva.
         """
-        key_hash = hashlib.sha256(token.encode()).hexdigest()
+        if not token or not isinstance(token, str):
+            return None
+        token = token.strip()
+        if not token:
+            return None
+
+        key_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
         try:
             key = cls.objects.select_related("empresa").get(
                 key_hash=key_hash,
                 activa=True,
+                revocado_at__isnull=True,
             )
         except cls.DoesNotExist:
             return None
 
-        if key.expira_at and timezone.now() > key.expira_at:
+        if not hmac.compare_digest(key.key_hash, key_hash):
+            return None
+
+        if key.expira_at and timezone.now() >= key.expira_at:
+            return None
+
+        if not key.empresa.activa or key.empresa.deleted_at is not None:
             return None
 
         return key
@@ -202,9 +216,9 @@ class ApiKey(models.Model):
         self.activa = False
         self.revocado_at = timezone.now()
         self.revocado_por = revocado_por
-        self.revocado_motivo = motivo
+        self.revocado_motivo = (motivo or "")[:255]
         self.save(update_fields=[
-            "activa", "revocado_at", "revocado_por_id", "revocado_motivo"
+            "activa", "revocado_at", "revocado_por_id", "revocado_motivo", "actualizado_at"
         ])
 
     # ─── IP validation ────────────────────────────────────────────────────────
@@ -235,9 +249,14 @@ class ApiKey(models.Model):
         """
         errores = {}
 
-        if self.allowed_ips:
+        if self.allowed_ips is not None and not isinstance(self.allowed_ips, list):
+            errores["allowed_ips"] = "Las IPs permitidas deben ser una lista."
+        elif self.allowed_ips:
             ips_invalidas = []
             for entrada in self.allowed_ips:
+                if not isinstance(entrada, str) or not entrada.strip():
+                    ips_invalidas.append(repr(entrada))
+                    continue
                 try:
                     ipaddress.ip_network(entrada, strict=False)
                 except ValueError:
@@ -252,7 +271,9 @@ class ApiKey(models.Model):
             errores["scopes"] = "Los scopes deben ser una lista."
         elif self.scopes:
             invalidos = [
-                s for s in self.scopes if s not in self.SCOPES_VALIDOS]
+                str(s) for s in self.scopes
+                if not isinstance(s, str) or s not in self.SCOPES_VALIDOS
+            ]
             if invalidos:
                 errores["scopes"] = (
                     "Scopes inválidos: "
@@ -269,9 +290,15 @@ class ApiKey(models.Model):
         super().save(*args, **kwargs)
 
     def tiene_scope(self, scope: str) -> bool:
-        return scope in (self.scopes or [])
+        return isinstance(self.scopes, list) and scope in self.scopes
 
-    def registrar_uso(self, ip: str):
+    def registrar_uso(self, ip: str | None):
+        ip_normalizada = None
+        if ip and isinstance(ip, str):
+            try:
+                ip_normalizada = str(ipaddress.ip_address(ip.strip()))
+            except ValueError:
+                ip_normalizada = None
         self.ultimo_uso_at = timezone.now()
-        self.ultimo_uso_ip = ip
+        self.ultimo_uso_ip = ip_normalizada
         self.save(update_fields=["ultimo_uso_at", "ultimo_uso_ip"])

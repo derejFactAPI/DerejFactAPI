@@ -45,6 +45,10 @@ DEBUG= env('DEBUG')
 
 DGII_CERT_PATH = env("DGII_CERT_PATH")
 DGII_CERT_PASSWORD = env("DGII_CERT_PASSWORD")
+# Ambiente DGII de instancia; sin default "simulado" en base.py
+# (development.py define "simulado" para desarrollo/tests y production.py lo exige).
+DGII_AMBIENTE = env.str("DGII_AMBIENTE", default="")
+DGII_SIMULADO_URL = env.str("DGII_SIMULADO_URL", default="")
 
 # ─── Usuario custom ────────────────────────────────────────────────────────────ojo
 AUTH_USER_MODEL = 'users.Usuario'

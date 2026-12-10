@@ -15,6 +15,11 @@ import uuid
 from django.core.exceptions import ValidationError
 from django.db import models
 
+from dgii.utils.ambientes import (
+    AMBIENTES_DGII_CHOICES,
+    limpiar_cache_candado,
+)
+
 
 class DGIILog(models.Model):
     TIPO_AUTENTICACION = "AUTENTICACION"
@@ -49,11 +54,7 @@ class DGIILog(models.Model):
 
     ambiente = models.CharField(
         max_length=20,
-        choices=[
-            ("testecf", "Test"),
-            ("certecf", "Certificación"),
-            ("ecf", "Producción"),
-        ],
+        choices=AMBIENTES_DGII_CHOICES,
     )
 
     tipo_operacion = models.CharField(max_length=20, choices=TIPOS)
@@ -110,7 +111,7 @@ class DGIILog(models.Model):
 
     def save(self, *args, **kwargs):
         """Los logs son append-only. No se modifican."""
-        if self.pk:
+        if not self._state.adding:
             raise ValidationError(
                 "Los registros de auditoría no pueden modificarse."
             )
@@ -118,6 +119,84 @@ class DGIILog(models.Model):
 
     def delete(self, *args, **kwargs):
         raise ValidationError("Los registros de auditoría no pueden eliminarse. Retención legal 10 años.")
+
+
+class EstadoAmbienteDGII(models.Model):
+    """
+    Candado único de instancia que fija el ambiente DGII de esta base de datos.
+    """
+
+    singleton_key = models.PositiveSmallIntegerField(
+        default=1,
+        unique=True,
+        editable=False,
+    )
+    ambiente_actual = models.CharField(
+        max_length=20,
+        choices=AMBIENTES_DGII_CHOICES,
+    )
+    creado_at = models.DateTimeField(auto_now_add=True)
+    actualizado_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "dgii_estado_ambiente"
+        verbose_name = "Candado de Ambiente DGII"
+        verbose_name_plural = "Candado de Ambiente DGII"
+
+    def __str__(self):
+        return f"Instancia DGII: {self.ambiente_actual}"
+
+    def save(self, *args, **kwargs):
+        self.singleton_key = 1
+        super().save(*args, **kwargs)
+        limpiar_cache_candado()
+
+    def delete(self, *args, **kwargs):
+        raise ValidationError(
+            "El candado de ambiente DGII de la instancia no puede eliminarse."
+        )
+
+
+class HistorialCambioAmbienteDGII(models.Model):
+    """
+    Bitácora append-only (en app dgii) de inicialización y cambios de ambiente
+    de la instancia realizados mediante `cambiar_ambiente_dgii`.
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    ambiente_anterior = models.CharField(max_length=20, blank=True)
+    ambiente_nuevo = models.CharField(
+        max_length=20,
+        choices=AMBIENTES_DGII_CHOICES,
+    )
+    clase_anterior = models.CharField(max_length=20, blank=True)
+    clase_nueva = models.CharField(max_length=20)
+    motivo = models.TextField()
+    ejecutado_por = models.CharField(max_length=150, blank=True)
+    creado_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "dgii_historial_ambiente"
+        verbose_name = "Historial de Cambio de Ambiente DGII"
+        verbose_name_plural = "Historial de Cambios de Ambiente DGII"
+        ordering = ["-creado_at"]
+
+    def __str__(self):
+        origen = self.ambiente_anterior or "(inicial)"
+        return f"{origen} -> {self.ambiente_nuevo} [{self.creado_at:%Y-%m-%d %H:%M}]"
+
+    def save(self, *args, **kwargs):
+        """Los registros de historial de ambiente son append-only."""
+        if not self._state.adding:
+            raise ValidationError(
+                "El historial de cambios de ambiente DGII no puede modificarse."
+            )
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValidationError(
+            "El historial de cambios de ambiente DGII no puede eliminarse."
+        )
 
 
 # ─── Catálogos DGII ─────────────────────────────────────────────────────────

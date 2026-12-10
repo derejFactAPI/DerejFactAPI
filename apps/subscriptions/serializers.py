@@ -26,7 +26,8 @@ class PlanSerializer(CleanModelSerializer):
 
 class SuscripcionSerializer(CleanModelSerializer):
     dias_gracia = serializers.IntegerField(source="plan.dias_gracia", read_only=True)
-    
+    esta_activa = serializers.BooleanField(read_only=True)
+
     class Meta:
         model = Suscripcion
         fields = [
@@ -37,12 +38,14 @@ class SuscripcionSerializer(CleanModelSerializer):
             "estado",
             "fecha_inicio",
             "fecha_renovacion",
+            "fecha_corte",
             "precio_pagado",
             "dias_gracia",
+            "esta_activa",
             "creado_at",
             "actualizado_at",
         ]
-        read_only_fields = ["id", "dias_gracia", "creado_at", "actualizado_at"]
+        read_only_fields = ["id", "dias_gracia", "esta_activa", "creado_at", "actualizado_at"]
 
 
 class PaqueteComprobantesSerializer(CleanModelSerializer):
