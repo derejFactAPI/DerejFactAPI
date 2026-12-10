@@ -9,8 +9,8 @@ falla si alguien altera cualquier otro byte.
 
 - Página de documentación: `https://dgii.gov.do/cicloContribuyente/facturacion/comprobantesFiscalesElectronicosE-CF/Paginas/documentacionSobreE-CF.aspx`
 - Carpeta de descarga: `.../Documentacin sobre eCF/Documentación Técnica (XSD)/`
-- Archivo oficial: `e-CF <tipo> v.1.0.xsd`
-- Fecha de descarga: **2026-12-08**
+- Archivos oficiales: `e-CF <tipo> v.1.0.xsd` y `Semilla v.1.0.xsd`
+- Fecha de descarga: **2026-12-08** (e-CF) y **2026-12-10** (Semilla)
 - Los archivos se leen como bytes. `.gitattributes` marca `apps/dgii/schemas/**` como
   `-text` para que Git no normalice BOM ni CRLF.
 
@@ -20,6 +20,7 @@ falla si alguien altera cualquier otro byte.
 6f2909a93d84919518d2ae3c77fead4b35c3e8c95996b8af67b0040c2e2be298  ecf-31-v1.0.xsd
 151676df03c61335b4ac1eca97f99395488d57ea92793b49353602871e651f3c  ecf-32-v1.0.xsd
 6c62ebabdea9a6f6d62ae85d9e1c2eb788f44f3f0b61945fe116700c4eaac2da  ecf-34-v1.0.xsd
+bebef2033c930a30c8cef45b513db00403423125a7f3f48e100a73e3e355f67e  semilla-v1.0.xsd
 ```
 
 | Archivo | SHA-256 del original | Particularidad |
@@ -27,9 +28,30 @@ falla si alguien altera cualquier otro byte.
 | `ecf-31-v1.0.xsd` | `6f2909a93d84919518d2ae3c77fead4b35c3e8c95996b8af67b0040c2e2be298` | Typo con espacio inicial; UTF-8 sin BOM, CRLF |
 | `ecf-32-v1.0.xsd` | `151676df03c61335b4ac1eca97f99395488d57ea92793b49353602871e651f3c` | UTF-8 **con BOM**, CRLF |
 | `ecf-34-v1.0.xsd` | `6c62ebabdea9a6f6d62ae85d9e1c2eb788f44f3f0b61945fe116700c4eaac2da` | UTF-8 **con BOM**, CRLF |
+| `semilla-v1.0.xsd` | `bebef2033c930a30c8cef45b513db00403423125a7f3f48e100a73e3e355f67e` | XML 1.0, UTF-8 sin BOM, CRLF; sin `targetNamespace`; se conserva byte a byte |
 
 `originales/` contiene la descarga cruda. La copia en este directorio es la que se usa en
 runtime.
+
+## Semilla v.1.0.xsd (autenticación)
+
+El XSD oficial declara una raíz sin namespace `SemillaModel` con una secuencia de tres
+elementos obligatorios:
+
+```xml
+<xs:element name="valor" type="xs:string" minOccurs="1" maxOccurs="1" />
+<xs:element name="fecha" type="xs:dateTime" minOccurs="1" maxOccurs="1" />
+<xs:any minOccurs="1" maxOccurs="1" processContents="skip" />
+```
+
+- `valor` y `fecha` son los datos que entrega `GET .../semilla`.
+- El tercer elemento obligatorio (`xs:any`) es donde va la firma XMLDSig; el XSD no
+  valida su contenido (`processContents="skip"`).
+- **No existe un elemento `FechaHoraFirma` en la semilla.** El firmador de e-CF no se
+  reutiliza tal cual: la firma de semilla se añade como tercer hijo, sin insertar
+  `FechaHoraFirma`.
+- La semilla sin firmar **no valida** contra el XSD (falta el `xs:any`). El validador se
+  usa sobre el XML ya firmado, igual que en los e-CF.
 
 ## Parche aplicado (solo E31)
 

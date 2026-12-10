@@ -87,6 +87,17 @@ def test_hash_de_originales_coincide_con_el_readme():
         assert real == hash_documentado, f"hash documentado no coincide para {nombre}"
 
 
+def test_semilla_vendorizada_es_copia_exacta_y_hash_documentado():
+    original = (ORIGINALES / "semilla-v1.0.xsd").read_bytes()
+    vendorizado = (SCHEMAS_DIR / "semilla-v1.0.xsd").read_bytes()
+    readme = (SCHEMAS_DIR / "README.md").read_text(encoding="utf-8")
+
+    assert vendorizado == original
+    hash_real = hashlib.sha256(original).hexdigest()
+    assert hash_real == "bebef2033c930a30c8cef45b513db00403423125a7f3f48e100a73e3e355f67e"
+    assert hash_real in readme
+
+
 # ─── XML que sí valida ────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("tipo", TIPOS_SOPORTADOS)
