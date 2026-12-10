@@ -223,6 +223,7 @@ class TestAutenticacionRefreshYLogs:
         assert validar_call.args[0] == "POST"
         assert "validarsemilla" in validar_call.args[1]
         assert "xml" in validar_call.kwargs["files"]
+        assert validar_call.kwargs["files"]["xml"][2] == "text/xml"
 
         token_bd = TokenDGII.objects.get(empresa=empresa, ambiente="testecf", activo=True)
         assert token_bd.token_cifrado != "jwt-super-secreto"

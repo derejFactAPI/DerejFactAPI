@@ -121,15 +121,22 @@ class DgiiClient:
 
     def _firmar_semilla(self, semilla_bytes: bytes) -> bytes:
         """
-        Firma los bytes exactos recibidos de GET /semilla.
+        Firma los bytes exactos recibidos de GET /semilla, sin reconstruir nodos.
 
-        Bloque 3 (requiere `semilla-v1.0.xsd` oficial): implementar con el
-        firmador común sin `<FechaHoraFirma>`, sin reconstruir nodos y sin
-        re-serializar después de firmar.
+        El certificado activo y su PIN se cargan/descifran solo en memoria. La
+        firma se valida después contra `semilla-v1.0.xsd`.
         """
-        raise DgiiClientError(
-            "Firma de semilla pendiente: requiere semilla-v1.0.xsd (Bloque 3)."
+        from dgii.utils.certificados import (
+            cargar_p12_bytes,
+            get_cert_pin,
+            get_certificado_activo,
         )
+        from dgii.utils.xml_signer import firmar_semilla
+
+        cert = get_certificado_activo(self.empresa)
+        p12_bytes = cargar_p12_bytes(cert)
+        cert_pin = get_cert_pin(self.empresa, cert=cert)
+        return firmar_semilla(semilla_bytes, p12_bytes, cert_pin)
 
     # ─── Tokens / autenticación ────────────────────────────────────────────
 
@@ -283,7 +290,7 @@ class DgiiClient:
             "validar_semilla", ambiente=self.ambiente
         )
         headers = {"Accept": "application/json"}
-        files = {"xml": ("semilla.xml", semilla_firmada, "application/xml")}
+        files = {"xml": ("semilla.xml", semilla_firmada, "text/xml")}
 
         response, duracion_ms = self._request(
             method,

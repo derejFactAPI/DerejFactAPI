@@ -127,13 +127,13 @@
   - [x] 004.6 `Comprobante.ambiente` + migración `0013` (`ADD COLUMN ... DEFAULT` + `DROP DEFAULT` + `reverse_sql`) + protección fiscal en `save()` + read-only API/Admin
   - [x] 004.7 `Empresa.ambiente` solo lectura (DRF ignora en silencio) y obsoleto; `Secuencial` aislado solo por BD
   - [x] 004.8 Tests en rojo primero, implementación, suite completa, `makemigrations --check` y `manage.py check` en verde
-- [ ] **F4 Autenticación (`Semilla → Firma → ValidarSemilla → TokenDGII`)** (`docs/feature/005-autenticacion-dgii.md`)
+- [x] **F4 Autenticación (`Semilla → Firma → ValidarSemilla → TokenDGII`)** (`docs/feature/005-autenticacion-dgii.md`)
   - [x] F4.0 (Bloque 1) Documentación y corrección de baseline (`366 passed`)
   - [x] F4.1 (Bloque 2) Migración `empresas/0005` (`UniqueConstraint` parcial `activo=True` + `"simulado"`) y conservación de historial en `cambiar_ambiente_instancia()`
   - [x] F4.2 (Bloque 2) Helper compartido `apps/dgii/utils/certificados.py`
   - [x] F4.3 (Bloque 2) `DgiiClient`: `pg_advisory_xact_lock`, margen contra `expira_at`, refresh `401` por `id` de token y redacción de `DGIILog`
   - [x] F4.4 (Bloque 2) Tests en rojo (`11 failed`) y verde (`11 passed`) de migración, concurrencia multi-hilo, `401` y redacción
-  - [ ] F4.5 (Bloque 3 — pendiente `semilla-v1.0.xsd`) XSD semilla, firma sin `FechaHoraFirma` y simulador local `tests/dgii/simulador.py`
+  - [x] F4.5 (Bloque 3) XSD semilla vendorizado con hash, `validar_semilla()`, firma sin `FechaHoraFirma`, `DgiiClient._firmar_semilla` real y simulador local `tests/dgii/simulador.py`
 - [ ] F5 Recepción y consulta
 - [ ] F6 Cierre (QR/timbre, hardening de certificados)
 

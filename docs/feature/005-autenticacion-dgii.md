@@ -27,11 +27,24 @@ Cerrar el ciclo de autenticación contra la DGII (`GET semilla → firma XMLDSig
     - `AUTENTICACION` (`ValidarSemilla`): respuesta guardada con el valor del `token` redactado (`[REDACTED]`), nunca en claro en `DGIILog`, `respuesta_raw`, `mensaje`, logs ni excepciones.
   - Parseo de `ValidarSemilla`: envío `multipart/form-data` en campo `xml` con `Accept: application/json` (y fallback XML para los mismos campos `token`, `expedido`, `expira`). Si `expira`/`expedido` llegan sin zona horaria, se interpretan como **UTC**.
 
-### Bloque 3 — Dependiente de `apps/dgii/schemas/originales/semilla-v1.0.xsd`
-*(Bloqueado hasta que el archivo oficial `Semilla v.1.0.xsd`, descargado manualmente desde el navegador por bloqueo WAF HTTP 403 a `curl`, esté en el repositorio.)*
-- Vendorización de `apps/dgii/schemas/originales/semilla-v1.0.xsd` y `apps/dgii/schemas/semilla-v1.0.xsd`, registro SHA-256 en `apps/dgii/schemas/README.md` y función `validar_semilla()` en `apps/dgii/utils/xsd_validator.py`.
-- Firma de semilla en `apps/dgii/utils/xml_signer.py` (sin `<FechaHoraFirma>`, reutilizando el firmador común sobre los bytes exactos recibidos de `GET /semilla`, sin reconstruir nodos y sin re-serializar tras firmar).
-- Simulador HTTP local en `tests/dgii/simulador.py` (`ThreadingHTTPServer` en `127.0.0.1:0`): implementa `semilla` y `validarsemilla` (más soporte mínimo de Bearer/401 para tests HTTP reales contra `DGII_SIMULADO_URL`).
+### Bloque 3 — Semilla oficial (`semilla-v1.0.xsd`), firma y simulador
+- **Vendorización verificada:** `apps/dgii/schemas/originales/semilla-v1.0.xsd` (487 bytes, XML 1.0 UTF-8 sin BOM, CRLF) y copia activa idéntica `apps/dgii/schemas/semilla-v1.0.xsd`; SHA-256 `bebef2033c930a30c8cef45b513db00403423125a7f3f48e100a73e3e355f67e` registrado en `apps/dgii/schemas/README.md` y cubierto por test de integridad.
+- **Estructura REAL del XSD (citada textualmente):**
+  ```xml
+  <xs:element name="SemillaModel">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="valor" type="xs:string" maxOccurs="1" minOccurs="1" />
+        <xs:element name="fecha" type="xs:dateTime" maxOccurs="1" minOccurs="1" />
+        <xs:any minOccurs="1" maxOccurs="1" processContents="skip" />
+      </xs:sequence>
+    </xs:complexType>
+  </xs:element>
+  ```
+  No hay `targetNamespace`; `SemillaModel`, `valor` y `fecha` van sin namespace. El tercer hijo obligatorio (`xs:any`, `processContents="skip"`) es la firma XMLDSig. **No existe `<FechaHoraFirma>` en la semilla.**
+- Función `validar_semilla()` en `apps/dgii/utils/xsd_validator.py`: compila el XSD con parser seguro y valida el XML ya firmado (sin firmar no cumple el `xs:any` obligatorio).
+- Firma de semilla en `apps/dgii/utils/xml_signer.py` vía `firmar_semilla()`: reutiliza el núcleo del firmador común, preserva los espacios/bytes de la semilla recibida, agrega `<ds:Signature>` como tercer hijo, sin `<FechaHoraFirma>` y sin reconstruir `valor`/`fecha`; valida el resultado contra `semilla-v1.0.xsd`.
+- Simulador HTTP local en `tests/dgii/simulador.py` (`ThreadingHTTPServer` en `127.0.0.1:0`): implementa `semilla`, `validarsemilla` (multipart `xml`, responde JSON o XML) y recepción mínima con Bearer/401 para pruebas HTTP reales contra `DGII_SIMULADO_URL`.
 
 ### Fuera de alcance
 - Recepción completa de e-CF y consulta de `trackId` en el simulador (F5).
@@ -56,9 +69,11 @@ Cerrar el ciclo de autenticación contra la DGII (`GET semilla → firma XMLDSig
      - Si difieren (`activo.pk != token_usado_id`), otro worker ya renovó el token; **no** se desactiva el token nuevo y se reutiliza si está vigente.
      - Si coinciden (`activo.pk == token_usado_id`), se invalida únicamente ese token y se autentica uno nuevo.
 4. **Firma de semilla sin mutar estructura:**
-   - La semilla devuelta por `GET /autenticacion/api/autenticacion/semilla` se firma sobre los bytes exactos recibidos (`URI=""`, `C14N` inclusivo, `RSA-SHA256`, `SHA-256`, `ENVELOPED`, `ns="ds"`, `<ds:X509Certificate>`), **sin** insertar `<FechaHoraFirma>`, sin reconstruir nodos y sin re-serializar tras firmar.
-   - **Fuente exacta del perfil:** documento oficial **`Semilla v.1.0.xsd`**, publicado por la DGII en la carpeta **`Documentación Técnica (XSD)`** del portal e-CF: `https://dgii.gov.do/cicloContribuyente/facturacion/comprobantesFiscalesElectronicosE-CF/Paginas/documentacionSobreE-CF.aspx` (sección de documentación técnica e-CF). Complementado con la guía de integración oficial del endpoint `ValidarSemilla` (`multipart/form-data`, campo `xml`, firma XMLDSig enveloped `URI=""` con `SHA-256`).
-   - **RIESGO DE SANDBOX (hasta confirmarlo con el XSD y la guía oficial):** el perfil **sin `<FechaHoraFirma>`** no se asume definitivo. Debe verificarse contra la estructura real de `Semilla v.1.0.xsd` y contra una respuesta aceptada del sandbox `testecf` antes de dar el perfil por confirmado.
+   - La semilla devuelta por `GET /autenticacion/api/autenticacion/semilla` se firma a partir de los bytes exactos recibidos (`URI=""`, `C14N` inclusivo, `RSA-SHA256`, `SHA-256`, `ENVELOPED`, `ns="ds"`, `<ds:X509Certificate>`), **sin** insertar `<FechaHoraFirma>`, sin reconstruir nodos y sin re-serializar después de firmar.
+   - **Estructura confirmada por el XSD oficial** `Semilla v.1.0.xsd` (vendoreado): `SemillaModel` → `valor` (`xs:string`), `fecha` (`xs:dateTime`) y `xs:any` obligatorio (la firma). No hay `FechaHoraFirma`. Sin firma, la semilla no valida.
+   - **Perfil de firma confirmado por la documentación oficial:** `docs/referencia/dgii/Firmado de e-CF.pdf` (§“Ejemplo de la estructura de una firma”) especifica `CanonicalizationMethod` C14N inclusivo, `SignatureMethod` `rsa-sha256`, `Reference URI=""`, transform `enveloped-signature`, `DigestMethod` SHA-256 y `<X509Certificate>`.
+   - **Flujo HTTP confirmado por `docs/referencia/dgii/Descripcion Tecnica Servicios DGII.pdf`:** `GET .../api/autenticacion/semilla` devuelve un XML `SemillaModel`; `POST .../api/autenticacion/validarsemilla` usa `Content-Type: multipart/form-data`, campo `xml`, `Accept: application/json`, y responde `{"token", "expira", "expedido"}` con fechas `yyyy-MM-ddTHH:mm:ssZ`. El token se usa como `Authorization: Bearer {token}` y tiene vigencia aproximada de 1 hora.
+   - **Riesgo de sandbox restante:** el `filename` exacto del multipart no está fijado por la guía (el ejemplo usa `@response_<timestamp>.xml`); se usa `semilla.xml` con `type=text/xml`. Confirmar en `testecf` si el servidor exige un nombre concreto. También confirmar cualquier diferencia de zona horaria o formato de token en respuestas reales.
 5. **Seguridad y redacción en `DGIILog`:**
    - `TokenDGII.token_cifrado` siempre cifrado con Fernet (`empresas.crypto`).
    - El `.p12` y el PIN solo viven en memoria durante la firma.
@@ -81,12 +96,16 @@ Cerrar el ciclo de autenticación contra la DGII (`GET semilla → firma XMLDSig
   - `apps/dgii/utils/ambientes.py`
   - `apps/dgii/utils/dgii_client.py`
   - `tests/dgii/test_autenticacion.py` *(nuevo)*
-- **Bloque 3 (pendiente `semilla-v1.0.xsd`):**
+- **Bloque 3:**
   - `apps/dgii/schemas/originales/semilla-v1.0.xsd` *(nuevo)*
   - `apps/dgii/schemas/semilla-v1.0.xsd` *(nuevo)*
   - `apps/dgii/schemas/README.md`
   - `apps/dgii/utils/xsd_validator.py`
   - `apps/dgii/utils/xml_signer.py`
+  - `apps/dgii/utils/dgii_client.py`
+  - `tests/dgii/test_xsd_validator.py` (test de integridad)
+  - `tests/dgii/test_semilla_validator.py` *(nuevo)*
+  - `tests/dgii/test_semilla_signing.py` *(nuevo)*
   - `tests/dgii/simulador.py` *(nuevo)*
   - `tests/dgii/test_autenticacion_simulador.py` *(nuevo)*
 
@@ -109,9 +128,9 @@ Ninguno externo. El flujo de autenticación DGII es interno a `DgiiClient`.
 
 ## Riesgos y seguimiento (Sandbox `testecf`)
 
-- **Perfil de firma de la semilla:** confirmar contra `Semilla v.1.0.xsd` oficial y sandbox `testecf` que la semilla firmada sin `<FechaHoraFirma>` (y con prefijo `ds:`, `URI=""`, `C14N` inclusivo, `RSA-SHA256`) es aceptada por `ValidarSemilla`.
-- **Formato de fechas `expira`/`expedido`:** confirmar si DGII las entrega en UTC (`Z`), con offset (`-04:00`) o sin zona horaria (interpretadas como UTC por defecto).
-- **Multipart y `Content-Type` en `ValidarSemilla`:** verificar en sandbox el `filename` esperado en el campo `xml` (`semilla.xml`) y el `Content-Type` de la respuesta (`application/json` al enviar `Accept: application/json` vs XML).
+- **Perfil de firma de la semilla:** la estructura ya está confirmada contra `Semilla v.1.0.xsd` oficial (sin `<FechaHoraFirma>`, firma como `xs:any`). Falta verificar en sandbox `testecf` que la semilla firmada con prefijo `ds:`, `URI=""`, `C14N` inclusivo y `RSA-SHA256` es aceptada por `ValidarSemilla`.
+- **Formato de fechas `expira`/`expedido`:** confirmar en sandbox si DGII las entrega en UTC (`Z`), con offset (`-04:00`) o sin zona horaria (interpretadas como UTC por defecto).
+- **Multipart y `Content-Type` en `ValidarSemilla`:** la guía confirma `multipart/form-data` con campo `xml` y `Accept: application/json`; falta verificar en sandbox el `filename` esperado (`semilla.xml`) y el `Content-Type` real de la respuesta.
 
 ## Checklist
 
@@ -120,15 +139,15 @@ Ninguno externo. El flujo de autenticación DGII es interno a `DgiiClient`.
 - [x] F4.2 (Bloque 2) Helper compartido `apps/dgii/utils/certificados.py` sin romper `services.py`.
 - [x] F4.3 (Bloque 2) `DgiiClient`: concurrencia con `pg_advisory_xact_lock`, margen contra `expira_at`, refresh único en `401` comparando `id` del token, parseo multipart/JSON+XML y redacción de token en `DGIILog` + corrección `OBTENER_SEMILLA`.
 - [x] F4.4 (Bloque 2) Tests: **11 failed en rojo → 11 passed en verde** (migración, concurrencia multi-hilo, `401` con token reemplazado y redacción de logs).
-- [ ] F4.5 (Bloque 3 — pendiente XSD oficial) Vendorización de `semilla-v1.0.xsd`, `validar_semilla()`, firma de semilla sin `<FechaHoraFirma>` en `xml_signer.py`, simulador `tests/dgii/simulador.py` y tests HTTP reales.
+- [x] F4.5 (Bloque 3) Vendorización verificada de `semilla-v1.0.xsd` (hash + test de integridad), `validar_semilla()`, `firmar_semilla()` sin `<FechaHoraFirma>`, `DgiiClient._firmar_semilla()` real, simulador `tests/dgii/simulador.py` y tests HTTP reales (**24 passed en verde**: 10 XSD semilla + 1 integridad + 7 firma + 6 simulador; rojo inicial por `ImportError`/`ModuleNotFoundError` en los tres módulos nuevos).
 
 ## Gaps
 
-- **Bloqueante externo para Bloque 3:** archivo oficial `Semilla v.1.0.xsd` pendiente de descarga vía navegador en `apps/dgii/schemas/originales/semilla-v1.0.xsd` (WAF de `dgii.gov.do` responde 403 a `curl`).
-- **Sandbox `testecf`:** validar perfil de firma de semilla (incluido si `<FechaHoraFirma>` es exigido u omitido), `expira`/`expedido` TZ, `filename` multipart (`semilla.xml`) y `Content-Type` de respuesta.
+- **Resuelto — archivo oficial `Semilla v.1.0.xsd`:** vendorizado como `apps/dgii/schemas/originales/semilla-v1.0.xsd` + copia activa idéntica, con SHA-256 y test de integridad (descarga manual por WAF 403 a `curl`).
+- **Sandbox `testecf`:** falta validar el perfil real de firma de semilla, `expira`/`expedido` TZ y `filename`/`Content-Type` del multipart.
 - **Consistencia de simulador:** `verify_xml()` comprueba consistencia interna con la misma librería de firma; no sustituye la prueba en sandbox `testecf`.
 - **Tests ajenos con `patch()`:** no existían parches a `_get_certificado_activo`, `_cargar_p12_bytes` ni `_get_cert_pin` en la suite; no fue necesario editar tests de otros bloques.
 
 ## Estado
 
-Bloque 1 (documentación) y Bloque 2 (sin dependencia de `semilla-v1.0.xsd`) completados en la rama `feat/dgii-f4-autenticacion`, creada sobre `development` en `bd5e681`. Suite completa: **377 passed** (baseline **366** + 11 nuevos). `makemigrations --check --dry-run` y `manage.py check` limpios. Pendiente Bloque 3 hasta que `apps/dgii/schemas/originales/semilla-v1.0.xsd` esté en el repositorio.
+Bloques 1, 2 y 3 completados en la rama `feat/dgii-f4-autenticacion`, creada sobre `development` en `bd5e681`. Suite completa: **401 passed** (baseline **377** + **24 nuevos**: 10 XSD semilla + 1 integridad + 7 firma + 6 simulador). `makemigrations --check --dry-run` (`No changes detected`) y `manage.py check` (`0 issues`) limpios. F4 cerrada; queda la verificación en sandbox `testecf` como riesgo externo documentado.
