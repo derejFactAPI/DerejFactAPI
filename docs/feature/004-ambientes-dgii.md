@@ -278,5 +278,5 @@ y auditoría de cambios.
 ## Estado
 
 Completada. Tests nuevos pasaron de `55 failed` en rojo a `56 passed` tras implementar;
-suite completa en WSL (`venv_linux`): **364 passed** (baseline `308 passed` + 56 nuevos),
+suite completa en WSL (`venv_linux`): **366 passed** (baseline `308 passed` + 58 nuevos),
 `makemigrations --check --dry-run` limpio y `manage.py check` sin incidencias.

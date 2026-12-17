@@ -195,10 +195,65 @@ def sign_xml(
     - `fecha_hora_firma`: keyword-only; si es None se usa el reloj actual (microsecond=0).
     - `now`: keyword-only; reloj inyectable para validar vigencia X.509.
     """
+    return _firmar_documento(
+        xml_bytes,
+        p12_bytes,
+        cert_pin,
+        fecha_hora_firma=fecha_hora_firma,
+        now=now,
+        incluir_fecha_hora_firma=True,
+    )
+
+
+def firmar_semilla(
+    xml_bytes: bytes,
+    p12_bytes: bytes,
+    cert_pin: str,
+    *,
+    now: datetime | None = None,
+) -> bytes:
+    """
+    Firma la semilla XMLDSig **sin `<FechaHoraFirma>`**, como exige `Semilla v.1.0.xsd`.
+
+    Recibe los bytes exactos devueltos por `GET .../semilla`, reutiliza el firmador
+    común (C14N inclusivo, RSA-SHA256, URI="", enveloped, ns="ds") y agrega
+    `<ds:Signature>` como tercer hijo (`xs:any` del XSD). No reconstruye nodos a
+    partir de `valor`/`fecha` ni asume más estructura que la raíz.
+    """
+    xml_firmado = _firmar_documento(
+        xml_bytes,
+        p12_bytes,
+        cert_pin,
+        now=now,
+        incluir_fecha_hora_firma=False,
+        preservar_espacios=True,
+    )
+
+    # Gate local: la firma debe dejar la semilla estructuralmente válida.
+    from dgii.utils.xsd_validator import validar_semilla
+
+    validar_semilla(xml_firmado)
+    return xml_firmado
+
+
+def _firmar_documento(
+    xml_bytes: bytes,
+    p12_bytes: bytes,
+    cert_pin: str,
+    *,
+    fecha_hora_firma: datetime | None = None,
+    now: datetime | None = None,
+    incluir_fecha_hora_firma: bool,
+    preservar_espacios: bool = False,
+) -> bytes:
+    """Núcleo compartido de firma. Serializa una única vez al final."""
     if not isinstance(xml_bytes, (bytes, bytearray)) or not xml_bytes:
         raise XmlSigningError("El documento XML debe proporcionarse como bytes no vacíos.")
 
-    parser = etree.XMLParser(**_PARSER_SEGURO_COMPACTO)
+    parser_opciones = (
+        _PARSER_SEGURO_ESTRICTO if preservar_espacios else _PARSER_SEGURO_COMPACTO
+    )
+    parser = etree.XMLParser(**parser_opciones)
     try:
         root = etree.fromstring(bytes(xml_bytes), parser)
     except etree.XMLSyntaxError as exc:
@@ -222,9 +277,10 @@ def sign_xml(
     )
     pem_cert = cert.public_bytes(encoding=serialization.Encoding.PEM)
 
-    fecha_dt = normalizar_fecha_hora_firma(fecha_hora_firma)
-    fecha_node = etree.SubElement(root, "FechaHoraFirma")
-    fecha_node.text = formatear_fecha_hora_rd(fecha_dt)
+    if incluir_fecha_hora_firma:
+        fecha_dt = normalizar_fecha_hora_firma(fecha_hora_firma)
+        fecha_node = etree.SubElement(root, "FechaHoraFirma")
+        fecha_node.text = formatear_fecha_hora_rd(fecha_dt)
 
     signature_node = xmlsec.template.create(
         root,

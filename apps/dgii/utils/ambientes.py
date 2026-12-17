@@ -366,15 +366,12 @@ def cambiar_ambiente_instancia(
                 f"La instancia ya se encuentra en el ambiente '{destino}'."
             )
 
-        # Desactivar tokens activos del ambiente anterior sin chocar con el
-        # unique_together legado (empresa, ambiente, activo) pendiente de F4.
+        # Desactivar solo los tokens activos del ambiente anterior. El historial
+        # de tokens inactivos se conserva íntegro (F4: UniqueConstraint parcial).
         tokens_activos = list(
             TokenDGII.objects.select_for_update().filter(ambiente=actual, activo=True)
         )
         for token in tokens_activos:
-            TokenDGII.objects.filter(
-                empresa=token.empresa, ambiente=actual, activo=False
-            ).delete()
             token.invalidar()
 
         estado.ambiente_actual = destino

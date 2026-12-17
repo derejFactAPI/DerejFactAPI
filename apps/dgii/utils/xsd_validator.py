@@ -14,6 +14,7 @@ from lxml import etree
 
 SCHEMAS_DIR = Path(__file__).resolve().parent.parent / "schemas"
 TIPOS_SOPORTADOS = (31, 32, 34)
+RUTA_ESQUEMA_SEMILLA = SCHEMAS_DIR / "semilla-v1.0.xsd"
 
 _parser_seguro = dict(resolve_entities=False, no_network=True, load_dtd=False)
 _local = threading.local()
@@ -26,7 +27,12 @@ class XsdValidationError(Exception):
         self.tipo_ecf = tipo_ecf
         self.mensajes = tuple(mensajes)
         detalle = "; ".join(self.mensajes) if self.mensajes else "sin detalle"
-        super().__init__(f"e-CF tipo {tipo_ecf} no válido contra XSD: {detalle}")
+        etiqueta = (
+            "Semilla"
+            if str(tipo_ecf).lower() == "semilla"
+            else f"e-CF tipo {tipo_ecf}"
+        )
+        super().__init__(f"{etiqueta} no válido contra XSD: {detalle}")
 
 
 def _ruta_esquema(tipo_ecf: int) -> Path:
@@ -117,3 +123,48 @@ def validar_ecf_estructura(xml, tipo_ecf: int) -> None:
 
     _validar_nodo(nodo, tipo_ecf)
 
+
+def esquema_semilla() -> etree.XMLSchema:
+    """
+    Compila y cachea `semilla-v1.0.xsd` (caché por hilo).
+
+    El XSD no tiene `targetNamespace`: `SemillaModel`, `valor` y `fecha` van sin
+    namespace; el tercer hijo es `xs:any` (la firma) y no se valida su contenido.
+    """
+    esquema = getattr(_local, "esquema_semilla", None)
+    if esquema is None:
+        if not RUTA_ESQUEMA_SEMILLA.is_file():
+            raise XsdValidationError(
+                "semilla",
+                [f"No se encontró el XSD de la semilla: {RUTA_ESQUEMA_SEMILLA}"],
+            )
+        parser = etree.XMLParser(**_parser_seguro)
+        esquema = etree.XMLSchema(etree.parse(str(RUTA_ESQUEMA_SEMILLA), parser))
+        _local.esquema_semilla = esquema
+    return esquema
+
+
+def validar_semilla(xml) -> None:
+    """
+    Valida la semilla (idealmente ya firmada) contra `semilla-v1.0.xsd`.
+
+    No reconstruye nodos ni asume valores: solo comprueba estructura. El XSD
+    exige `valor`, `fecha` y un tercer elemento (`xs:any`) para la firma.
+    """
+    if isinstance(xml, str):
+        xml = xml.encode("utf-8")
+
+    parser = etree.XMLParser(**_parser_seguro)
+    try:
+        nodo = etree.fromstring(xml, parser)
+    except etree.XMLSyntaxError as exc:
+        raise XsdValidationError("semilla", [f"XML mal formado: {exc}"]) from exc
+
+    esquema = esquema_semilla()
+    if esquema.validate(nodo):
+        return
+
+    mensajes = [f"línea {error.line}: {error.message}" for error in esquema.error_log]
+    if not mensajes:
+        mensajes = ["la semilla no cumple el XSD"]
+    raise XsdValidationError("semilla", mensajes)

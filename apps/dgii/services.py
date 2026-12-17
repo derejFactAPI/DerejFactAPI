@@ -12,13 +12,17 @@ from django.conf import settings
 from django.db import transaction
 
 from comprobantes.models import Comprobante, ComprobanteEvento
-from empresas.models import Empresa
 from sequences.services import obtener_proximo_encf
 
 from dgii.exceptions import CandadoAmbienteError
 from dgii.utils.ambientes import (
     asegurar_candado_ambiente,
     resolver_ruta_dgii,
+)
+from dgii.utils.certificados import (
+    cargar_p12_bytes as _cargar_p12_bytes,
+    get_cert_pin as _get_cert_pin,
+    get_certificado_activo as _get_certificado_activo,
 )
 from dgii.utils.dgii_client import DgiiClient, DgiiClientError
 from dgii.utils.xml_builder import build_ecf_xml
@@ -69,47 +73,6 @@ def _crear_evento(comprobante, estado_anterior, estado_nuevo, mensaje=""):
         estado_nuevo=estado_nuevo,
         mensaje=mensaje or "",
     )
-
-
-def _get_certificado_activo(empresa: Empresa):
-    """
-    Obtiene el certificado activo de la empresa desde CertificadoDigital.
-    """
-    from empresas.models import CertificadoDigital
-
-    cert = CertificadoDigital.objects.filter(
-        empresa=empresa, activo=True
-    ).first()
-    if not cert:
-        raise ValueError(
-            f"No hay certificado activo para empresa {empresa.rnc}"
-        )
-    if not cert.archivo:
-        raise ValueError(
-            f"El certificado activo de {empresa.rnc} no tiene archivo .p12"
-        )
-    if not cert.pin_cifrado:
-        raise ValueError(
-            f"El certificado activo de {empresa.rnc} no tiene PIN configurado"
-        )
-    return cert
-
-
-def _cargar_p12_bytes(cert) -> bytes:
-    """Lee el archivo .p12 en memoria sin escribir ni exponer rutas locales."""
-    with cert.archivo.open("rb") as handle:
-        return handle.read()
-
-
-def _get_cert_pin(empresa: Empresa, *, cert=None) -> str:
-    """
-    Obtiene el PIN del certificado descifrándolo desde CertificadoDigital.
-    El PIN se descifra en memoria con Fernet y se descarta tras usarlo.
-    """
-    from empresas.crypto import descifrar
-
-    cert = cert or _get_certificado_activo(empresa)
-    return descifrar(cert.pin_cifrado)
 
 
 def _leer_xml_guardado_si_existe(comprobante: Comprobante) -> bytes | None:

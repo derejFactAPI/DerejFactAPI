@@ -137,12 +137,15 @@ class TokenDGII(models.Model):
     nunca en el código ni en la DB.
     Para cifrar/descifrar usar empresas.crypto.cifrar / descifrar
     """
+    # Los ambientes del token incluyen "simulado" además de los de Empresa.
+    AMBIENTES = Empresa.AMBIENTES + [("simulado", "Simulado")]
+
     empresa = models.ForeignKey(
         Empresa,
         on_delete=models.CASCADE,
         related_name="tokens_dgii",
     )
-    ambiente = models.CharField(max_length=20, choices=Empresa.AMBIENTES)
+    ambiente = models.CharField(max_length=20, choices=AMBIENTES)
 
     # Token cifrado con Fernet — en texto plano se vería basura base64
     token_cifrado = models.TextField()
@@ -156,8 +159,15 @@ class TokenDGII(models.Model):
         db_table = "tokens_dgii"
         verbose_name = "Token DGII"
         verbose_name_plural = "Tokens DGII"
-        # Una empresa solo tiene un token activo por ambiente
-        unique_together = [("empresa", "ambiente", "activo")]
+        # Un solo token activo por (empresa, ambiente), pero se conserva todo el
+        # historial de tokens inactivos. El índice parcial lo garantiza en PostgreSQL.
+        constraints = [
+            models.UniqueConstraint(
+                fields=["empresa", "ambiente"],
+                condition=models.Q(activo=True),
+                name="uq_token_dgii_activo_empresa_ambiente",
+            ),
+        ]
         indexes = [
             models.Index(fields=["empresa", "ambiente", "activo"]),
             models.Index(fields=["expira_at"]),
