@@ -366,7 +366,16 @@ parcialmente el resto.
   pero se verificará contra tests existentes.
 - El contrato HTTP introduce 200 para idempotencia (antes siempre 201 en éxito); clientes
   que dependan estrictamente de 201 en repetición deben ajustarse. Se documenta.
-- Concurrencia: SQLite no valida locking real; la prueba de carrera debe correr en
+- Concurrencia: el `select_for_update()` sobre la empresa serializa solicitudes concurrentes
+  de onboarding, pero hay que vigilar que **todas** las vías de creación de secuencias
+  respeten las mismas garantías de unicidad en BD. Mitigación actual: existe
+  `UniqueConstraint` en BD (`uq_secuencial_empresa_tipoecf`, `empresa+tipo_ecf`) y el
+  onboarding maneja `IntegrityError` como conflicto/idempotencia controlada; aun así queda
+  como punto de vigilancia para cualquier nueva ruta de creación.
+- Tratamiento HTTP de `SecuencialInconsistenteError` (identificado en Fase 1): el servicio
+  lo lanza ante contador inconsistente frente a movimientos, pero la capa API no define aún
+  una respuesta HTTP controlada específica. No invalida el cierre de Fase 2; queda pendiente.
+- Concurrencia en pruebas: SQLite no valida locking real; la prueba de carrera debe correr en
   PostgreSQL (entorno de pruebas del proyecto).
 - No se implementa persistencia de certificados; clientes que enviaban
   `actualizar_certificado=true` recibirán 400 explícito.

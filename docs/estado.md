@@ -97,6 +97,7 @@
   - [x] Regresión secuencias: `pytest apps/sequences -q` => **71 passed**, 4 subtests passed
   - [x] Suite completa: **445 passed, 0 failed, 0 skipped, 6 warnings, 4 subtests passed** (baseline previo 427)
   - [x] `manage.py check` sin issues; `makemigrations --check --dry-run` => `No changes detected`
+  - [ ] **Riesgo a vigilar (no bloqueante):** verificar que toda vía de creación de secuencias respete unicidad BD (`uq_secuencial_empresa_tipoecf` ya existe; onboarding maneja `IntegrityError`); definir tratamiento HTTP controlado para `SecuencialInconsistenteError` (deuda Fase 1).
 - [ ] **Fase 3 — Fecha de vencimiento de la secuencia (E31) en la API y el onboarding** (no autorizada)
 - [ ] **Fase 4 — Que el bloqueo por rango agotado quede guardado**
 
