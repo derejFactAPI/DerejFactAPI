@@ -8,6 +8,7 @@ from users.models import Usuario
 from empresas.models import Empresa
 from .models import Secuencial
 from .serializers import SecuencialSerializer, OnboardingSerializer
+from .exceptions import SecuencialAgotadoError, TipoECFBloqueadoError
 from .permissions import IsAdminEmpresaOrSuperAdmin, IsEmpresaOrAdminEmpresaOrSuperAdmin
 
 
@@ -63,7 +64,14 @@ class SecuencialViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=["get"], url_path="preview")
     def preview(self, request, pk=None):
         instancia = self.get_object()
-        return Response({"proximo_encf": instancia.proximo_encf()}, status=status.HTTP_200_OK)
+        try:
+            proximo = instancia.proximo_encf()
+        except (SecuencialAgotadoError, TipoECFBloqueadoError) as exc:
+            return Response(
+                {"detail": str(exc)},
+                status=status.HTTP_409_CONFLICT,
+            )
+        return Response({"proximo_encf": proximo}, status=status.HTTP_200_OK)
 
     @action(detail=True, methods=["post"], url_path="bloquear")
     def bloquear(self, request, pk=None):

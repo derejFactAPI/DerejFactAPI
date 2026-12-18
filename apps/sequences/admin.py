@@ -7,6 +7,17 @@ class SecuencialAdmin(admin.ModelAdmin):
     list_filter = ['tipo_ecf', 'bloqueado']
     search_fields = ['empresa__rnc']
     readonly_fields = ['creado_at', 'actualizado_at', 'fecha_bloqueo', 'usuario_bloqueo']
+    CAMPOS_OPERATIVOS_BLOQUEADOS_EN_EDICION = (
+        'empresa', 'tipo_ecf', 'ultimo_numero', 'minimo_asignado', 'maximo_asignado',
+    )
+
+    def get_readonly_fields(self, request, obj=None):
+        readonly = list(super().get_readonly_fields(request, obj))
+        if obj is not None:
+            for campo in self.CAMPOS_OPERATIVOS_BLOQUEADOS_EN_EDICION:
+                if campo not in readonly:
+                    readonly.append(campo)
+        return readonly
 
     def casi_agotado(self, obj):
         return obj.casi_agotado

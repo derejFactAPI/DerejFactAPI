@@ -13,13 +13,18 @@ CRÍTICO:
 - El incremento real está en services.py y está diseñado para que sea imposible
   llamarlo sin el lock — el campo bloqueado lo enforce a nivel de DB también.
 
-Formato e-NCF: E + tipo(2 dígitos) + secuencial(8 dígitos con ceros)
-Ejemplo: E310000001 (tipo 31, primer comprobante)
+Formato e-NCF: E + tipo(2 dígitos) + secuencial(10 dígitos con ceros)
+Ejemplo: E310000000001 (tipo 31, primer comprobante)
 """
 
 import uuid
-from django.db import models, transaction
+from django.db import models
 from django.core.exceptions import ValidationError
+
+from .exceptions import SecuencialAgotadoError, TipoECFBloqueadoError
+
+
+MAXIMO_SECUENCIAL = 9_999_999_999
 
 
 # Tipos e-CF válidos según DGII (Ley 32-23)
@@ -124,16 +129,46 @@ class Secuencial(models.Model):
             f"{self.ultimo_numero}/{self.maximo_asignado}"
         )
 
+    def siguiente_numero_disponible(self) -> int:
+        """
+        Único cálculo del próximo número posible dentro de la semántica del
+        contador: nunca por debajo del mínimo autorizado.
+        """
+        return max(self.ultimo_numero + 1, self.minimo_asignado)
+
+    def validar_disponibilidad(self) -> int:
+        """
+        Valida bloqueo y rango y retorna el número que asignaría el servicio.
+        No modifica ni consume el contador.
+        """
+        if self.bloqueado:
+            raise TipoECFBloqueadoError(
+                f"El tipo {self.tipo_ecf} está bloqueado. "
+                f"Motivo: {self.motivo_bloqueo or 'Sin especificar'}"
+            )
+
+        numero = self.siguiente_numero_disponible()
+        if numero > self.maximo_asignado or numero > MAXIMO_SECUENCIAL:
+            raise SecuencialAgotadoError(
+                f"El rango de secuenciales para tipo {self.tipo_ecf} se ha agotado. "
+                f"Máximo: {self.maximo_asignado}."
+            )
+        return numero
+
     def proximo_encf(self) -> str:
         """
         SOLO PREVIEW — no incrementa.
         Retorna el e-NCF que se emitiría si se llama a services.obtener_proximo_encf().
         Útil para mostrar en pantalla antes de confirmar.
         """
-        return self._formatear_encf(self.ultimo_numero + 1)
+        return self._formatear_encf(self.validar_disponibilidad())
 
     def _formatear_encf(self, numero: int) -> str:
         """Formato DGII: E + tipo(2) + número(10 con zeros)."""
+        if not 0 < numero <= MAXIMO_SECUENCIAL:
+            raise ValueError(
+                f"Número secuencial fuera del formato e-NCF: {numero}."
+            )
         return f"E{self.tipo_ecf:02d}{numero:010d}"
 
     @property
@@ -152,20 +187,84 @@ class Secuencial(models.Model):
         return self.porcentaje_uso >= 90
 
     def clean(self):
+        errores = {}
+
         if self.tipo_ecf not in TIPOS_ECF:
-            raise ValidationError({
-                "tipo_ecf": f"Tipo e-CF inválido: {self.tipo_ecf}. "
+            errores["tipo_ecf"] = (
+                f"Tipo e-CF inválido: {self.tipo_ecf}. "
                 f"Valores válidos: {list(TIPOS_ECF.keys())}"
-            })
-        if self.minimo_asignado < 1:
-            raise ValidationError(
-                {"minimo_asignado": "El mínimo debe ser al menos 1."})
-        if self.maximo_asignado <= self.minimo_asignado:
-            raise ValidationError(
-                {"maximo_asignado": "El máximo debe ser mayor al mínimo."})
-        if self.ultimo_numero > self.maximo_asignado:
-            raise ValidationError(
-                {"ultimo_numero": "El último número no puede exceder el máximo asignado."})
+            )
+        if self.minimo_asignado is not None and self.minimo_asignado < 1:
+            errores["minimo_asignado"] = "El mínimo debe ser al menos 1."
+        if (
+            self.minimo_asignado is not None
+            and self.maximo_asignado is not None
+        ):
+            if self.maximo_asignado <= self.minimo_asignado:
+                errores["maximo_asignado"] = "El máximo debe ser mayor al mínimo."
+            if self.maximo_asignado > MAXIMO_SECUENCIAL:
+                errores["maximo_asignado"] = (
+                    "El máximo no puede exceder 10 dígitos para el secuencial "
+                    f"(máximo {MAXIMO_SECUENCIAL})."
+                )
+        if (
+            self.ultimo_numero is not None
+            and self.minimo_asignado is not None
+            and self.ultimo_numero < self.minimo_asignado - 1
+        ):
+            errores["ultimo_numero"] = (
+                "El último número no puede ser menor a "
+                f"minimo_asignado - 1 ({self.minimo_asignado - 1})."
+            )
+        if (
+            self.ultimo_numero is not None
+            and self.maximo_asignado is not None
+            and self.ultimo_numero > self.maximo_asignado
+        ):
+            errores["ultimo_numero"] = (
+                "El último número no puede exceder el máximo asignado."
+            )
+
+        if errores:
+            raise ValidationError(errores)
+
+    def save(self, *args, **kwargs):
+        es_nueva = self._state.adding
+
+        if es_nueva:
+            if self.minimo_asignado is not None:
+                contador_inicial = max(self.minimo_asignado - 1, 0)
+                if (
+                    self.ultimo_numero is None
+                    or self.ultimo_numero < contador_inicial
+                ):
+                    self.ultimo_numero = contador_inicial
+            self.clean()
+        else:
+            self.clean()
+            original = (
+                type(self).objects.filter(pk=self.pk)
+                .values("ultimo_numero", "empresa_id", "tipo_ecf")
+                .first()
+            )
+            if original is not None:
+                errores = {}
+                if self.empresa_id != original["empresa_id"]:
+                    errores["empresa"] = (
+                        "No se puede cambiar la empresa de una secuencia existente."
+                    )
+                if self.tipo_ecf != original["tipo_ecf"]:
+                    errores["tipo_ecf"] = (
+                        "No se puede cambiar el tipo e-CF de una secuencia existente."
+                    )
+                if self.ultimo_numero < original["ultimo_numero"]:
+                    errores["ultimo_numero"] = (
+                        "El contador de la secuencia no puede retroceder."
+                    )
+                if errores:
+                    raise ValidationError(errores)
+
+        super().save(*args, **kwargs)
 
 
 class NumeroViciado(models.Model):
