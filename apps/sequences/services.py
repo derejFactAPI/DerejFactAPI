@@ -12,19 +12,13 @@ DISEÑO DE SEGURIDAD:
 """
 from django.db import transaction
 from django.utils import timezone
+from .exceptions import (
+    SecuencialAgotadoError,
+    SecuencialInconsistenteError,
+    TipoECFBloqueadoError,
+    TipoECFNoExisteError,
+)
 from .models import Secuencial, MovimientoSecuencial, TIPOS_ECF
-
-
-class SecuencialAgotadoError(Exception):
-    """El rango de secuenciales se ha agotado."""
-
-
-class TipoECFBloqueadoError(Exception):
-    """El tipo de e-CF está bloqueado temporalmente."""
-
-
-class TipoECFNoExisteError(Exception):
-    """No hay secuencial configurado para este tipo en esta empresa."""
 
 
 def obtener_proximo_encf(empresa, tipo_ecf: int, comprobante=None, usuario=None) -> str:
@@ -65,18 +59,15 @@ def obtener_proximo_encf(empresa, tipo_ecf: int, comprobante=None, usuario=None)
                     f"en la empresa {empresa.rnc}."
                 )
 
-            if secuencial.bloqueado:
-                raise TipoECFBloqueadoError(
-                    f"El tipo {tipo_ecf} está bloqueado. "
-                    f"Motivo: {secuencial.motivo_bloqueo or 'Sin especificar'}"
-                )
+            proximo = secuencial.validar_disponibilidad()
 
-            proximo = secuencial.ultimo_numero + 1
-
-            if proximo > secuencial.maximo_asignado:
-                raise SecuencialAgotadoError(
-                    f"El rango de secuenciales para tipo {tipo_ecf} se ha agotado. "
-                    f"Máximo: {secuencial.maximo_asignado}."
+            if MovimientoSecuencial.objects.filter(
+                secuencial=secuencial,
+                numero_asignado=proximo,
+            ).exists():
+                raise SecuencialInconsistenteError(
+                    f"El número {proximo} ya fue asignado en un movimiento de la "
+                    f"secuencia {secuencial.pk}; el contador está inconsistente."
                 )
 
             secuencial.ultimo_numero = proximo

@@ -2,6 +2,7 @@ import re
 
 from rest_framework import serializers
 from core.serializers import CleanModelSerializer
+from .exceptions import SecuencialAgotadoError, TipoECFBloqueadoError
 from .models import Secuencial
 
 
@@ -9,6 +10,13 @@ class SecuencialSerializer(CleanModelSerializer):
     proximo_encf = serializers.SerializerMethodField()
     porcentaje_uso = serializers.FloatField(read_only=True)
     casi_agotado = serializers.BooleanField(read_only=True)
+
+    CAMPOS_IDENTIDAD_RANGO_INMUTABLES = (
+        "empresa",
+        "tipo_ecf",
+        "minimo_asignado",
+        "maximo_asignado",
+    )
 
     class Meta:
         model = Secuencial
@@ -30,12 +38,47 @@ class SecuencialSerializer(CleanModelSerializer):
             "actualizado_at",
         ]
         read_only_fields = [
-            "id", "creado_at", "actualizado_at", "proximo_encf",
-            "fecha_bloqueo", "usuario_bloqueo",
+            "id", "ultimo_numero", "creado_at", "actualizado_at",
+            "proximo_encf", "fecha_bloqueo", "usuario_bloqueo",
         ]
 
+    def validate(self, attrs):
+        initial_data = getattr(self, "initial_data", None) or {}
+        if "ultimo_numero" in initial_data:
+            raise serializers.ValidationError({
+                "ultimo_numero": (
+                    "El contador no puede fijarse ni modificarse por la API; "
+                    "solo lo actualiza el servicio de asignación."
+                )
+            })
+
+        if self.instance is not None:
+            errores = {}
+            for campo in self.CAMPOS_IDENTIDAD_RANGO_INMUTABLES:
+                if campo not in attrs:
+                    continue
+                valor = attrs[campo]
+                if campo == "empresa":
+                    if valor.pk != self.instance.empresa_id:
+                        errores[campo] = (
+                            "No se puede cambiar la empresa de una secuencia existente."
+                        )
+                elif valor != getattr(self.instance, campo):
+                    errores[campo] = (
+                        f"No se puede cambiar '{campo}' en una secuencia existente."
+                    )
+            if errores:
+                raise serializers.ValidationError(errores)
+        elif "minimo_asignado" in attrs:
+            attrs["ultimo_numero"] = max(attrs["minimo_asignado"] - 1, 0)
+
+        return super().validate(attrs)
+
     def get_proximo_encf(self, obj):
-        return obj.proximo_encf()
+        try:
+            return obj.proximo_encf()
+        except (SecuencialAgotadoError, TipoECFBloqueadoError):
+            return None
 
 
 class SecuenciaItemSerializer(serializers.Serializer):

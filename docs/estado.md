@@ -1,5 +1,5 @@
 # Estado de Ejecución — DerejFactAPI
-> Actualizado: 9 de diciembre de 2026
+> Actualizado: 17 de diciembre de 2026
 > Referencia: `docs/ejecucion.md` v2.6.0
 
 ---
@@ -78,6 +78,18 @@
 ---
 
 ## 🔄 En Progreso
+
+### Onboarding de secuencias (`docs/feature/006-onboarding-secuencias.md`)
+- [x] **Fase 1 — Respetar el rango autorizado por la DGII (mínimo del rango)**
+  - [x] Documento de feature `006`, diagnóstico read-only y alcance autorizado
+  - [x] Tests en rojo y verdes: `apps/sequences/test_fase1.py` (26 pruebas, 4 subtests)
+  - [x] ORM/API 500–1000 → `E310000000500`, preview coherente sin consumo, rango 1–10 sin regresión, 25 solicitudes concurrentes reales en PostgreSQL, agotado/máximo, bloqueo, protección API/Admin y aislamiento por empresa
+  - [x] Implementación (`apps/sequences/models.py`, `services.py`, `serializers.py`, `views.py`, `admin.py`, `exceptions.py`); **sin migraciones**
+  - [x] Suite completa en verde: **427 passed** (baseline real previo 401 + 26 nuevos; se corrige la referencia obsoleta `377`), `makemigrations --check --dry-run` y `manage.py check` limpios
+  - [x] Gaps documentados: constraints/BD y BigInt pendientes de diagnóstico productivo
+- [ ] **Fase 2 — Conectar la ruta de onboarding `POST /api/v1/secuencias/`**
+- [ ] **Fase 3 — Fecha de vencimiento de la secuencia (E31) en la API y el onboarding**
+- [ ] **Fase 4 — Que el bloqueo por rango agotado quede guardado**
 
 ### Fase 4 — Correcciones de Integración
 - [x] 4.1 Disparar `enviar_recibo_pago` desde `_confirmar_pago_internamente`
@@ -309,3 +321,5 @@ Estas discrepancias quedan documentadas en `docs/studio.md` (§13 y §14) como d
 | 2026-12-10 | DGII e-CF | 004 (cierre) | Implementados `DGII_AMBIENTE` (default `"simulado"` solo dev/tests, obligatoria en producción), validación loopback de `DGII_SIMULADO_URL`, mapa centralizado de rutas, candado `EstadoAmbienteDGII` + `HistorialCambioAmbienteDGII` (append-only en `dgii`), caché por proceso, system check + hooks `wsgi`/`celery`, comando `cambiar_ambiente_dgii`, `Comprobante.ambiente` + migración `0013` (`ADD COLUMN ... DEFAULT` + `DROP DEFAULT` + `reverse_sql`), y `Empresa.ambiente` obsoleto/solo lectura. Suite final tras commit de cierre `78530f3`: **366 passed** (baseline 308 + 58 nuevos), `makemigrations --check` y `manage.py check` limpios |
 | 2026-12-10 | DGII e-CF | F4 (Bloque 1) | Creado `docs/feature/005-autenticacion-dgii.md` y actualizado `docs/estado.md` con el plan de F4 y baseline corregido (**366 passed**) |
 | 2026-12-10 | DGII e-CF | F4 (Bloque 2) | Migración `empresas/0005` (`UniqueConstraint` parcial `activo=True` + `"simulado"`, defensiva y reversa simétrica), historial de tokens conservado en `cambiar_ambiente_instancia`, helper `dgii/utils/certificados.py`, `DgiiClient` con `pg_advisory_xact_lock` por `(empresa, ambiente)` sin bloquear `Empresa`, refresh único en `401` comparando el `id` del token usado, `expira`/`expedido` naive → UTC, `DGIILog` de semilla con request vacío y respuesta cifrada, y token redactado en `ValidarSemilla`. Tests: **11 failed → 11 passed**. Suite: **377 passed** (baseline 366 + 11 nuevos); `makemigrations --check` y `manage.py check` limpios |
+| 2026-12-16 | Onboarding de secuencias | F1 (docs) | Creado `docs/feature/006-onboarding-secuencias.md` (4 fases) y checklist en `docs/estado.md`; pendiente de confirmación de decisiones y lista de archivos/tests |
+| 2026-12-17 | Onboarding de secuencias | F1 (cierre) | Implementados mínimo autorizado (`max(ultimo_numero + 1, minimo_asignado)`), normalización de alta, preview/asignación unificados con 409/null en bloqueo/agotamiento, `save()` sin retrocesos ni cambios de empresa/tipo, protección API/Admin y detección de reutilización con `SecuencialInconsistenteError`. Sin migraciones ni cambios de datos históricos. Tests: 26 nuevos + 4 subtests; suite completa **427 passed** (baseline real previo 401, referencia documental previa 377 desactualizada); `makemigrations --check --dry-run` y `manage.py check` limpios |
