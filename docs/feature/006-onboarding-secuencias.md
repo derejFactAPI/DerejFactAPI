@@ -3,8 +3,9 @@
 > Unidad de trabajo dividida en cinco fases. Cada fase se documenta, prueba e implementa
 > solo tras confirmación explícita de la fase anterior.
 >
-> Fase actual: **Fase 1 — Mínimo autorizado DGII, consistencia preview/asignación y
-> protección del contador**. Autorizada el 2026-12-17.
+> Fase actual: **Fase 2 — Conexión e idempotencia de `POST /api/v1/secuencias/`**.
+> Fase 1 completada e integrada en `development` (PR #10, `f5683da`). Fase 2 autorizada
+> el 2026-12-17 en rama `feature/sequences-onboarding-api`.
 
 ## Objetivo
 
@@ -21,7 +22,7 @@ Corregir las fallas encontradas por QA en el onboarding y uso de secuencias e-NC
 
 ## Alcance
 
-### Fase 1 (actual, autorizada)
+### Fase 1 (completada, integrada en `development`)
 
 Solo app `sequences`, más documentación y tests:
 
@@ -251,8 +252,128 @@ Sin cambios en `apps/dgii`, `apps/comprobantes` ni `apps/empresas`.
 **Fase 1 — Completada** (pendiente de revisión y autorización del propietario para
 continuar). Pruebas en verde, checks limpios y documentación actualizada.
 
+
+### Fase 2 (actual, autorizada)
+
+Solo app `sequences`, más conexión explícita de ruta en `core/urls.py` y
+documentación/tests:
+
+- `core/urls.py`:
+  - conecta explícitamente `POST /api/v1/secuencias/` al handler de onboarding.
+  - no incluye `apps.sequences.urls` completo para no duplicar `/api/v1/secuenciales/`
+    (el router central sigue siendo la fuente de esa ruta).
+- `apps/sequences/urls.py`:
+  - deja de exponer el router `secuenciales` para evitar duplicidad; conserva solo la
+    definición de onboarding si se usa como referencia interna.
+- `apps/sequences/views.py`:
+  - `onboarding()` se vuelve idempotente y atómico (`transaction.atomic()`).
+  - serializa por empresa (`select_for_update()` sobre `Empresa`) y bloquea secuenciales
+    existentes de los tipos solicitados.
+  - la empresa sale exclusivamente del contexto autenticado (API key = `request.user`
+    Empresa; JWT = `request.user.empresa`). Nunca del payload.
+  - permisos JWT: solo `superadmin` y `admin_empresa` (además de API key con scope
+    `empresa:onboarding`). `IsAuthenticated` no es suficiente.
+  - crea secuencias nuevas respetando el modelo (`ultimo_numero = minimo_asignado - 1`,
+    sin reset manual); no modifica secuencias existentes.
+  - repetición exacta (misma empresa/tipo/rango) => no-op idempotente (200), sin tocar
+    contador ni crear movimientos.
+  - conflicto (misma empresa/tipo con rango distinto) => 409, sin mutación parcial.
+  - payload inválido / tipo e-CF no permitido / certificado no soportado => 400.
+  - sin suscripción activa, onboarding bloqueado, volumen excede plan o rol JWT no
+    autorizado => 403.
+- `apps/sequences/serializers.py`:
+  - valida tipo e-CF permitido (`TIPOS_ECF`).
+  - valida campos de certificado: `actualizar_certificado=true` o presencia de
+    `archivo_p12`/`pin_texto_plano` => 400 controlado ("actualización de certificado no
+    soportada por este endpoint en esta fase"); combinaciones contradictorias también se
+    rechazan (no se aceptan silenciosamente).
+- `apps/sequences/services.py` o helper interno pequeño en sequences (solo si hace falta):
+  - concentra la lógica de onboarding idempotente; sin cambios a `obtener_proximo_encf()`.
+- `apps/sequences/tests.py` / `apps/sequences/test_fase2.py`:
+  - pruebas de Fase 2 (ver checklist).
+
+Fuera de alcance Fase 2 (no tocar): `apps/api_keys`, `apps/audit`, `apps/clientes`,
+`apps/pagos`, `apps/subscriptions`, `apps/users`, `apps/webhooks`, `apps/comprobantes`,
+`apps/dgii`, modelos/servicios de certificados en `empresas`, vencimiento E31, bloqueo
+persistente por agotamiento, constraints/migraciones/BigInt, datos históricos.
+
+## Contrato HTTP Fase 2 (`POST /api/v1/secuencias/`)
+
+- `201 Created`: se creó al menos una secuencia nueva. Operación atómica.
+- `200 OK`: solicitud repetida e idempotente; todos los ítems ya existen con la misma
+  empresa/tipo/rango; no hay modificaciones de contador, rangos ni movimientos.
+- `409 Conflict`: conflicto con una secuencia existente (misma empresa/tipo, rango
+  distinto) o solicitud contradictoria sobre secuencia existente. Sin mutación parcial.
+- `400 Bad Request`: payload o parámetros inválidos (formato, tipo e-CF inválido,
+  rango inválido, tipos desde/hasta distintos, certificado no soportado/contradictorio).
+- `403 Forbidden`: usuario sin permisos, sin suscripción activa, onboarding bloqueado o
+  volumen excede plan.
+- `401 Unauthorized`: autenticación ausente o inválida.
+
+**Atomicidad:** todo o nada. Si un elemento presenta conflicto o error, no se crea
+parcialmente el resto.
+
+## Reglas de idempotencia Fase 2
+
+- Identidad de secuencia: `(empresa, tipo_ecf)`.
+- La empresa se obtiene solo del contexto autenticado; nunca del payload.
+- Repetición exacta/mismo rango => no-op idempotente (200), aunque el contador ya haya
+  avanzado por asignaciones reales.
+- Repetición tras consumo: no altera `ultimo_numero` ni genera `MovimientoSecuencial`.
+- Solicitud contradictoria (mismo tipo, rango distinto) => 409.
+- No se reasigna secuencia a otra empresa.
+- No se modifica tipo ni rango de secuencia existente por onboarding.
+- Nunca se confía en contador del cliente; onboarding no acepta ni usa `ultimo_numero`.
+- Creación nueva usa `Secuencial(...)`/`create()` para que `save()` normalice
+  `ultimo_numero = minimo_asignado - 1` (garantía Fase 1).
+
+## Concurrencia y atomicidad Fase 2
+
+- `transaction.atomic()` envuelve toda la solicitud.
+- Se obtiene la empresa autenticada con `select_for_update()` para serializar onboarding
+  por empresa.
+- Se bloquean secuenciales existentes relevantes (`select_for_update()` filtrando por
+  empresa y tipos solicitados).
+- Antes de crear, se revalida conflicto/idempotencia bajo lock; se maneja colisión por
+  unicidad como respaldo.
+- Pruebas de concurrencia con PostgreSQL y conexiones/hilos independientes.
+
+## Certificados (Fase 2)
+
+- `actualizar_certificado=false` (default): no actualiza certificados. Si se envían
+  `archivo_p12` o `pin_texto_plano` de forma contradictoria, se rechaza con 400 (no se
+  aceptan silenciosamente).
+- `actualizar_certificado=true`: 400 controlado con mensaje claro indicando que la
+  actualización de certificados no está soportada en esta fase.
+- No se almacena archivo P12, no se procesa PIN, no se modifican modelos/servicios de
+  certificados.
+
+## Cambios en BD (Fase 2)
+
+- **Ninguno.** No se crean migraciones, no se agregan constraints, no se cambian tipos.
+
+## Compatibilidad
+
+- `/api/v1/secuenciales/` mantiene su comportamiento actual (router central).
+- `/api/v1/secuencias/` queda conectada (antes 404 por falta de wiring).
+- Los tests existentes de `SaaSGuardOnboardingTest` deben seguir verdes; si una aserción
+  existente requiere cambio, se detiene y se avisa antes de modificarla.
+
+## Riesgos Fase 2
+
+- Cambio de permisos JWT en onboarding (antes cualquier autenticado; ahora admin/superadmin)
+  puede afectar clientes que usaban JWT no-admin: se considera corrección de seguridad,
+  pero se verificará contra tests existentes.
+- El contrato HTTP introduce 200 para idempotencia (antes siempre 201 en éxito); clientes
+  que dependan estrictamente de 201 en repetición deben ajustarse. Se documenta.
+- Concurrencia: SQLite no valida locking real; la prueba de carrera debe correr en
+  PostgreSQL (entorno de pruebas del proyecto).
+- No se implementa persistencia de certificados; clientes que enviaban
+  `actualizar_certificado=true` recibirán 400 explícito.
+
 ## Checklist de ejecución
 
+### Fase 1
 - [x] Documento de feature actualizado con alcance autorizado.
 - [x] Diagnóstico read-only de la base disponible y registro de limitación de producción.
 - [x] Tests en rojo de Fase 1.
@@ -262,6 +383,17 @@ continuar). Pruebas en verde, checks limpios y documentación actualizada.
 - [x] `manage.py check` y `makemigrations --check --dry-run`.
 - [x] Actualización de `docs/estado.md` y baseline.
 - [x] Reporte de cierre y commits locales (sin push ni PR).
+
+### Fase 2
+- [x] Documentación Fase 2 actualizada (contrato HTTP, idempotencia, alcance).
+- [x] Tests Fase 2 en rojo (18 pruebas: 17 fallos por 404/comportamiento previo + 1 pasada por regresión de listado existente).
+- [x] Implementación Fase 2 (ruta + onboarding idempotente/atómico + validaciones).
+- [x] Tests Fase 2 en verde (`apps/sequences/test_fase2.py`: 18 passed).
+- [x] `pytest apps/sequences -q` en verde (71 passed, 4 subtests passed).
+- [x] Suite completa en verde: **445 passed, 0 failed, 0 skipped, 6 warnings, 4 subtests passed** (baseline previo 427).
+- [x] `manage.py check` y `makemigrations --check --dry-run` limpios (sin cambios de migración).
+- [x] Actualización de `docs/estado.md` con resultado Fase 2.
+- [ ] Commits locales autorizados (sin push/PR/merge).
 
 ## Gaps
 
@@ -278,9 +410,15 @@ continuar). Pruebas en verde, checks limpios y documentación actualizada.
   controlada en API/emisión y reconciliación segura con diagnóstico productivo.
 - [ ] **Constraints de BD y tipos BigInt:** requieren diagnóstico sobre copia de
   producción y autorización separada.
-- [ ] **Fase 2 — Conectar la ruta de onboarding `POST /api/v1/secuencias/` e
-  idempotencia.**
+- [x] **Fase 2 — Conectar la ruta de onboarding `POST /api/v1/secuencias/` e
+  idempotencia.** (implementada, pendiente revisión/PR)
+  - [x] Ruta conectada en `core/urls.py` sin duplicar `/api/v1/secuenciales/`.
+  - [x] Onboarding idempotente/atómico con lock por empresa y secuenciales.
+  - [x] Permisos JWT admin/superadmin + API key scope `empresa:onboarding`.
+  - [x] Validaciones: tipo e-CF permitido, certificado no soportado/contradictorio => 400.
+  - [x] Tests: creación, idempotencia, contador avanzado, conflicto, empresa distinta, permisos, tipo/rango inválido, concurrencia PG, regresión rutas, compatibilidad Fase 1.
 - [ ] **Fase 3 — Fecha de vencimiento de la secuencia E31 en la API y el onboarding,
   sujeta a confirmación de la regla fiscal oficial.**
 - [ ] **Fase 4 — Persistencia y diferenciación del bloqueo por agotamiento.**
 - [ ] **Fase 5 — Pruebas integrales y regresión.**
+- [ ] **Certificado en onboarding:** confirmar soporte futuro (fuera de Fase 2).

@@ -87,8 +87,17 @@
   - [x] Implementación (`apps/sequences/models.py`, `services.py`, `serializers.py`, `views.py`, `admin.py`, `exceptions.py`); **sin migraciones**
   - [x] Suite completa en verde: **427 passed** (baseline real previo 401 + 26 nuevos; se corrige la referencia obsoleta `377`), `makemigrations --check --dry-run` y `manage.py check` limpios
   - [x] Gaps documentados: constraints/BD y BigInt pendientes de diagnóstico productivo
-- [ ] **Fase 2 — Conectar la ruta de onboarding `POST /api/v1/secuencias/`**
-- [ ] **Fase 3 — Fecha de vencimiento de la secuencia (E31) en la API y el onboarding**
+- [x] **Fase 2 — Conectar la ruta de onboarding `POST /api/v1/secuencias/` e idempotencia** (pendiente revisión/PR)
+  - [x] Ruta conectada en `core/urls.py` (`POST /api/v1/secuencias/`) sin incluir router de `sequences.urls` (evita duplicar `/api/v1/secuenciales/`)
+  - [x] `onboarding()` idempotente/atómico: lock por empresa (`select_for_update`), lock de secuenciales existentes, creación segura, sin reset de contador, sin reasignar empresa ni cambiar tipo/rango existente
+  - [x] Contrato HTTP: `201` creación, `200` repetición idempotente, `409` conflicto de rango, `400` payload/certificado no soportado, `403` permisos/suscripción/bloqueo/volumen, `401` auth
+  - [x] Permisos JWT: solo `superadmin` y `admin_empresa` (API key mantiene scope `empresa:onboarding` existente)
+  - [x] Validaciones: tipo e-CF permitido (`TIPOS_ECF`), certificado (`actualizar_certificado=true` o campos P12/PIN) => `400` controlado; no se guarda P12/PIN
+  - [x] Tests en rojo primero (ruta 404 / comportamiento previo) y verdes: `apps/sequences/test_fase2.py` (18 pruebas, incluye concurrencia PG 5 hilos)
+  - [x] Regresión secuencias: `pytest apps/sequences -q` => **71 passed**, 4 subtests passed
+  - [x] Suite completa: **445 passed, 0 failed, 0 skipped, 6 warnings, 4 subtests passed** (baseline previo 427)
+  - [x] `manage.py check` sin issues; `makemigrations --check --dry-run` => `No changes detected`
+- [ ] **Fase 3 — Fecha de vencimiento de la secuencia (E31) en la API y el onboarding** (no autorizada)
 - [ ] **Fase 4 — Que el bloqueo por rango agotado quede guardado**
 
 ### Fase 4 — Correcciones de Integración
