@@ -21,6 +21,7 @@ from django.http import HttpRequest, HttpResponse
 from django.urls import path, include
 from core.views import health_check
 from .api_router import router
+from sequences.views import onboarding as onboarding_secuencias
 import sentry_sdk
 # ─── Debug: Sentry error testing ──────────────────────────────────────────────
 
@@ -50,6 +51,7 @@ urlpatterns = [
     path('api/v1/auth/', include('users.auth_urls')),
 
     # --- Inclusión legacy (compatible con apps que expongan rutas extras) ---
+    path('api/v1/secuencias/', onboarding_secuencias, name='secuencias-onboarding'),
     path('api/v1/', include('dgii.urls')),
     path('api/v1/', include('webhooks.urls')),
     path('api/v1/', include('audit.urls')),

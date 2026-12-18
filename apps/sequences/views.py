@@ -1,4 +1,4 @@
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 from rest_framework import viewsets, permissions, status
 from rest_framework.decorators import action, api_view, permission_classes
@@ -106,52 +106,168 @@ class SecuencialViewSet(viewsets.ModelViewSet):
 def onboarding(request):
     """
     POST /api/v1/secuencias/
-    SaaS Guard: registra rangos de e-NCF y opcionalmente certificado.
-    Scope requerido: empresa:onboarding (validado en ApiKeyAuthentication).
+    Configura secuenciales autorizados por DGII en el onboarding.
+    Idempotente: repetición exacta no muta contador/rangos.
+    Scope API key: empresa:onboarding (validado en ApiKeyAuthentication).
     """
+    from subscriptions.models import Suscripcion
+
     serializer = OnboardingSerializer(data=request.data)
     serializer.is_valid(raise_exception=True)
+    data = serializer.validated_data
 
     user = request.user
-    if isinstance(user, Empresa):
-        empresa = user
-    else:
-        empresa = user.empresa
 
-    suscripcion = empresa.suscripciones.filter(estado="ACTIVA").first()
-    if not suscripcion or not suscripcion.esta_activa:
-        return Response(
-            {"error": "La empresa no tiene una suscripción activa."},
-            status=status.HTTP_403_FORBIDDEN,
-        )
-
-    plan = suscripcion.plan
-    volumen_total = sum(item["volumen"] for item in serializer.validated_data["secuencias"])
-    if volumen_total > plan.limite_comprobantes:
-        return Response(
-            {"error": f"Volumen total ({volumen_total}) excede el límite del plan ({plan.limite_comprobantes})."},
-            status=status.HTTP_403_FORBIDDEN,
-        )
-
-    with transaction.atomic():
-        if empresa.onboarding_bloqueado:
+    # Empresa solo desde contexto autenticado (nunca payload).
+    if isinstance(user, Empresa) or hasattr(user, "rnc"):
+        empresa_auth = user
+    elif hasattr(user, "empresa") and user.empresa:
+        empresa_auth = user.empresa
+        if getattr(user, "rol", None) not in (Usuario.ROL_SUPERADMIN, Usuario.ROL_ADMIN_EMPRESA):
             return Response(
-                {"error": "Onboarding bloqueado. Deuda pendiente por resolver."},
+                {"detail": "No tiene permisos para configurar secuenciales."},
                 status=status.HTTP_403_FORBIDDEN,
             )
+    else:
+        return Response(
+            {"detail": "No se pudo determinar la empresa."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
 
-        for item in serializer.validated_data["secuencias"]:
-            Secuencial.objects.update_or_create(
-                empresa=empresa,
-                tipo_ecf=item["tipo_ecf"],
-                defaults={
-                    "minimo_asignado": int(item["desde"][3:]),
-                    "maximo_asignado": int(item["hasta"][3:]),
-                    "ultimo_numero": int(item["desde"][3:]) - 1,
-                },
-            )
+    try:
+        with transaction.atomic():
+            # Serializa onboarding por empresa.
+            empresa = Empresa.objects.select_for_update().get(pk=empresa_auth.pk)
 
-    return Response(
-        {"mensaje": "Onboarding completado exitosamente."},
-        status=status.HTTP_201_CREATED,
-    )
+            if empresa.onboarding_bloqueado:
+                return Response(
+                    {"detail": "Onboarding bloqueado. Contacte a soporte."},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+
+            # Validar suscripción activa
+            try:
+                suscripcion = Suscripcion.objects.select_related("plan").get(
+                    empresa=empresa,
+                    estado=Suscripcion.ESTADO_ACTIVA,
+                )
+            except Suscripcion.DoesNotExist:
+                return Response(
+                    {"detail": "No tiene una suscripción activa."},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+
+            limite = suscripcion.plan.limite_comprobantes
+            total_solicitado = sum(item["volumen"] for item in data["secuencias"])
+            if total_solicitado > limite:
+                return Response(
+                    {"detail": f"El volumen solicitado ({total_solicitado}) excede "
+                               f"el límite de su plan ({limite})."},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+
+            tipos = [item["tipo_ecf"] for item in data["secuencias"]]
+            existentes = {
+                s.tipo_ecf: s
+                for s in Secuencial.objects.select_for_update().filter(
+                    empresa=empresa, tipo_ecf__in=tipos
+                )
+            }
+
+            resultados = []
+            crear = []
+            for item in data["secuencias"]:
+                actual = existentes.get(item["tipo_ecf"])
+                if actual:
+                    mismo_rango = (
+                        actual.minimo_asignado == item["num_desde"]
+                        and actual.maximo_asignado == item["num_hasta"]
+                    )
+                    if not mismo_rango:
+                        return Response(
+                            {
+                                "detail": (
+                                    "Conflicto: ya existe una secuencia para este tipo e-CF con un rango distinto."
+                                ),
+                                "tipo_ecf": item["tipo_ecf"],
+                                "rango_actual": {
+                                    "desde": actual._formatear_encf(actual.minimo_asignado),
+                                    "hasta": actual._formatear_encf(actual.maximo_asignado),
+                                },
+                            },
+                            status=status.HTTP_409_CONFLICT,
+                        )
+                    resultados.append({
+                        "tipo_ecf": item["tipo_ecf"],
+                        "desde": item["desde"],
+                        "hasta": item["hasta"],
+                        "volumen": item["volumen"],
+                        "creado": False,
+                        "idempotente": True,
+                    })
+                else:
+                    crear.append(item)
+
+            creados_nuevos = []
+            for item in crear:
+                obj = Secuencial(
+                    empresa=empresa,
+                    tipo_ecf=item["tipo_ecf"],
+                    minimo_asignado=item["num_desde"],
+                    maximo_asignado=item["num_hasta"],
+                )
+                try:
+                    obj.save()
+                except IntegrityError:
+                    # Carrera: otra transacción creó la misma secuencia.
+                    actual = Secuencial.objects.select_for_update().get(
+                        empresa=empresa, tipo_ecf=item["tipo_ecf"]
+                    )
+                    mismo_rango = (
+                        actual.minimo_asignado == item["num_desde"]
+                        and actual.maximo_asignado == item["num_hasta"]
+                    )
+                    if not mismo_rango:
+                        return Response(
+                            {
+                                "detail": (
+                                    "Conflicto: ya existe una secuencia para este tipo e-CF con un rango distinto."
+                                ),
+                                "tipo_ecf": item["tipo_ecf"],
+                            },
+                            status=status.HTTP_409_CONFLICT,
+                        )
+                    resultados.append({
+                        "tipo_ecf": item["tipo_ecf"],
+                        "desde": item["desde"],
+                        "hasta": item["hasta"],
+                        "volumen": item["volumen"],
+                        "creado": False,
+                        "idempotente": True,
+                    })
+                    continue
+                creados_nuevos.append({
+                    "tipo_ecf": item["tipo_ecf"],
+                    "desde": item["desde"],
+                    "hasta": item["hasta"],
+                    "volumen": item["volumen"],
+                    "creado": True,
+                    "idempotente": False,
+                })
+
+            resultados.extend(creados_nuevos)
+            hubo_creacion = any(r["creado"] for r in resultados)
+            status_code = status.HTTP_201_CREATED if hubo_creacion else status.HTTP_200_OK
+
+            return Response({
+                "empresa": empresa.razon_social,
+                "rnc": empresa.rnc,
+                "total_asignado": total_solicitado,
+                "idempotente": not hubo_creacion,
+                "secuencias": resultados,
+            }, status=status_code)
+    except IntegrityError:
+        return Response(
+            {"detail": "Conflicto concurrente al configurar secuencias. Reintente."},
+            status=status.HTTP_409_CONFLICT,
+        )

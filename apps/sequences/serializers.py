@@ -3,7 +3,7 @@ import re
 from rest_framework import serializers
 from core.serializers import CleanModelSerializer
 from .exceptions import SecuencialAgotadoError, TipoECFBloqueadoError
-from .models import Secuencial
+from .models import Secuencial, TIPOS_ECF
 
 
 class SecuencialSerializer(CleanModelSerializer):
@@ -86,26 +86,38 @@ class SecuenciaItemSerializer(serializers.Serializer):
     hasta = serializers.CharField(max_length=13)
 
     def validate(self, attrs):
-        if not re.match(r"^E\d{12}$", attrs["desde"]):
-            raise serializers.ValidationError(
-                "Formato inválido en 'desde'. Debe ser E + 12 dígitos."
-            )
-        if not re.match(r"^E\d{12}$", attrs["hasta"]):
-            raise serializers.ValidationError(
-                "Formato inválido en 'hasta'. Debe ser E + 12 dígitos."
-            )
-        if attrs["desde"][1:3] != attrs["hasta"][1:3]:
-            raise serializers.ValidationError(
-                "'desde' y 'hasta' deben ser del mismo tipo e-CF."
-            )
-        desde_num = int(attrs["desde"][3:])
-        hasta_num = int(attrs["hasta"][3:])
-        if desde_num > hasta_num:
-            raise serializers.ValidationError(
-                "'desde' no puede ser mayor que 'hasta'."
-            )
-        attrs["volumen"] = hasta_num - desde_num + 1
-        attrs["tipo_ecf"] = int(attrs["desde"][1:3])
+        desde = attrs["desde"].strip().upper()
+        hasta = attrs["hasta"].strip().upper()
+
+        pattern = re.compile(r"^E(\d{2})(\d{10})$")
+        m_desde = pattern.match(desde)
+        m_hasta = pattern.match(hasta)
+
+        if not m_desde:
+            raise serializers.ValidationError({"desde": "Formato inválido. Debe ser E + 12 dígitos."})
+        if not m_hasta:
+            raise serializers.ValidationError({"hasta": "Formato inválido. Debe ser E + 12 dígitos."})
+
+        tipo_desde = int(m_desde.group(1))
+        tipo_hasta = int(m_hasta.group(1))
+        num_desde = int(m_desde.group(2))
+        num_hasta = int(m_hasta.group(2))
+
+        if tipo_desde != tipo_hasta:
+            raise serializers.ValidationError("El tipo e-CF de 'desde' y 'hasta' debe coincidir.")
+        if tipo_desde not in TIPOS_ECF:
+            raise serializers.ValidationError({"desde": f"Tipo e-CF inválido: {tipo_desde}."})
+        if num_desde < 1 or num_hasta < 1:
+            raise serializers.ValidationError("El rango debe iniciar en 1 o superior.")
+        if num_desde > num_hasta:
+            raise serializers.ValidationError("'desde' no puede ser mayor que 'hasta'.")
+
+        attrs["desde"] = desde
+        attrs["hasta"] = hasta
+        attrs["tipo_ecf"] = tipo_desde
+        attrs["num_desde"] = num_desde
+        attrs["num_hasta"] = num_hasta
+        attrs["volumen"] = num_hasta - num_desde + 1
         return attrs
 
 
@@ -118,10 +130,25 @@ class OnboardingSerializer(serializers.Serializer):
     secuencias = SecuenciaItemSerializer(many=True, min_length=1)
 
     def validate(self, attrs):
-        if attrs.get("actualizar_certificado"):
-            if not attrs.get("archivo_p12") or not attrs.get("pin_texto_plano"):
-                raise serializers.ValidationError(
-                    "archivo_p12 y pin_texto_plano son obligatorios "
-                    "para actualizar el certificado."
-                )
+        actualizar_certificado = attrs.get("actualizar_certificado", False)
+        archivo_p12 = attrs.get("archivo_p12")
+        pin_texto_plano = attrs.get("pin_texto_plano")
+
+        tipos = [item["tipo_ecf"] for item in attrs.get("secuencias", [])]
+        if len(tipos) != len(set(tipos)):
+            raise serializers.ValidationError(
+                {"secuencias": "No se permite repetir el mismo tipo e-CF en una misma solicitud."}
+            )
+
+        if archivo_p12 or pin_texto_plano:
+            # No se aceptan silenciosamente datos de certificado en esta fase.
+            raise serializers.ValidationError(
+                "La actualización de certificado no está soportada por este endpoint en esta fase."
+            )
+
+        if actualizar_certificado:
+            raise serializers.ValidationError(
+                "La actualización de certificado no está soportada por este endpoint en esta fase."
+            )
+
         return attrs
